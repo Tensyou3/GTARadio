@@ -355,6 +355,7 @@ function save(stopped=false){
  try{localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file:playing.tracks[track].file,time:position(),stopped}))}catch{}
 }
 function restore(){
+ if(mobile)return;                       // モバイル版の続きから再生は、いったん無効
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
  const s=v&&all.find(x=>x.key===v.key);if(!s)return;
  series=s.series;$('sel').value=series;last=s;
@@ -468,7 +469,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='バージョン 8 ／ 記憶した位置 '+(v?hms(v.time):'なし')+' ／ 現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='バージョン 9 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
