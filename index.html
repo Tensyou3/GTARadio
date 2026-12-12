@@ -90,7 +90,7 @@ dialog #tracks button.cur{border-color:#fff;background:#fff3}
   <div id="playerSeries"></div>
   <div class="marquee">
    <div class="marquee-inner">
-    <span id="playerSong"></span> <span>-<span></span> <span id="playerArtist"><span></span></span>
+    <span id="playerSong"></span> <span id="playerArtist"><span></span></span>
    </div>
   </div>
   <div id="playerHint">再生中</div>
@@ -179,11 +179,11 @@ async function importEntries(entries){
   if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
   groups.get(key).files.push({file,get:e.get});
  }
- const records=[];
+ let count=0;
  for(const g of groups.values()){
   $('msg').textContent='読み込み中: '+g.key;
   g.files.sort((a,b)=>sorter(a.file,b.file));
-  const typed=async f=>{const b=await f.get();return b.slice(0,b.size,MIME[f.file.split('.').pop().toLowerCase()]||'')};
+  const typed=async f=>new Blob([await(await f.get()).arrayBuffer()],{type:MIME[f.file.split('.').pop().toLowerCase()]||''});
   let rows=[];
   const csv=g.files.find(f=>f.file.toLowerCase()==='info.csv')||g.files.find(f=>CSV.test(f.file));
   if(csv)rows=parseCSV(decode(await(await csv.get()).arrayBuffer()));
@@ -206,15 +206,14 @@ async function importEntries(entries){
   tracks.sort((a,b)=>a.order-b.order);
   const imgs=g.files.filter(f=>IMAGE.test(f.file));
   const img=imgs.find(f=>/^icon\./i.test(f.file))||imgs[0];
-  records.push({key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,tracks});
+  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,tracks};
+  if(!count)stop();
+  await tx('readwrite',s=>{s.put(record)});
+  count++;
  }
- if(records.length){
-  stop();
-  await tx('readwrite',s=>{records.forEach(r=>s.put(r))});
-  await load();
- }
- $('msg').textContent=records.length+'局を読み込みました。'
-  +(records.length?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
+ if(count)await load();
+ $('msg').textContent=count+'局を読み込みました。'
+  +(count?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
   +(warns.length?'\n曲名が表示できないファイル:\n'+warns.join('\n'):'')
   +(failed.length?'\n再生できないファイル:\n'+failed.join('\n'):'');
 }
@@ -284,9 +283,9 @@ function draw(){
   b.style.cssText=`left:${D/2+R*Math.cos(a)}px;top:${D/2+R*Math.sin(a)}px;width:${size}px;height:${size}px;font-size:${size*.32}px`;
   b.dataset.key=s?s.key:'';
   b.setAttribute('aria-label',s?s.name:'停止');
-  if(s&&s.iconURL){const img=new Image();img.src=s.iconURL;img.alt='';b.append(img)}
+  if(s&&s.iconURL){const img=new Image();img.src=s.iconURL;img.alt='';img.onerror=()=>img.replaceWith(label(s.name).slice(0,3));b.append(img)}
   else b.textContent=s?label(s.name).slice(0,3):'⏻';
-  b.onclick=()=>s?tune(s):stop();
+  b.onclick=()=>{if(s)tune(s);else{save(true);stop()}};
   b.onpointerenter=e=>{if(e.pointerType==='mouse'){hover=s||{name:'停止'};info()}};
   b.onpointerleave=()=>{hover=null;info()};
   w.append(b);
@@ -299,7 +298,7 @@ function mark(){
 function nowTrack(){
  const t=playing.tracks[track];
  let m=t.marks[0];
- for(const x of t.marks)if(x.start<=au.currentTime+.3)m=x;
+ for(const x of t.marks)if(x.start<=position()+.3)m=x;
  return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||''};
 }
 let meta='';
@@ -328,15 +327,38 @@ function info(){
  }
 }
 
+/* ---- 続きから再生するための記憶 ---- */
+const SAVE='my-radio-last';
+let pending=null, savedAt=0;              // pending: まだ反映していない再生位置
+const position=()=>pending??au.currentTime;
+function save(stopped=false){
+ if(!playing)return;
+ savedAt=Date.now();
+ try{localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file:playing.tracks[track].file,time:position(),stopped}))}catch{}
+}
+function restore(){
+ let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
+ const s=v&&all.find(x=>x.key===v.key);if(!s)return;
+ series=s.series;$('sel').value=series;last=s;
+ if(v.stopped){draw();controls();return}
+ playing=s;draw();
+ start(Math.max(0,s.tracks.findIndex(t=>t.file===v.file)),v.time||0);
+ controls();   // 自動再生がブロックされた場合は「再生」ボタンで続きから
+}
+addEventListener('pagehide',()=>save());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+au.addEventListener('pause',()=>save());
+
 /* ---- 再生（時計に合わせた位置から流れる） ---- */
 function start(i,pos){
  track=i;
  if(url)URL.revokeObjectURL(url);
  url=URL.createObjectURL(playing.tracks[i].blob);
+ pending=pos;
+ au.onloadedmetadata=()=>{au.currentTime=pos;pending=null};
  au.src=url;
- au.onloadedmetadata=()=>{au.currentTime=pos};
- au.play().catch(e=>{if(e.name!=='AbortError')$('artist').textContent='再生できません: '+e.message});
- info();
+ au.play().catch(e=>{if(!['AbortError','NotAllowedError'].includes(e.name))$('playerHint').textContent='再生できません。⚙から読み込み直してください'});
+ info();save();
 }
 function tune(s){
  playing=last=s;hover=null;document.body.classList.remove('show-wheel');
@@ -353,7 +375,7 @@ function stop(){
  mark();info();controls();
 }
 au.onended=()=>{if(playing)start((track+1)%playing.tracks.length,0)};
-au.ontimeupdate=()=>{if(playing){info();markTrack()}};
+au.ontimeupdate=()=>{if(playing){info();markTrack();if(Date.now()-savedAt>2000)save()}};
 
 /* ---- 再生・停止 ---- */
 function controls(){
@@ -368,7 +390,7 @@ function controls(){
 const resume=()=>{if(playing)au.play().catch(()=>{});else if(last)tune(last)};
 const toggle=()=>playing&&!au.paused?au.pause():resume();
 au.onplay=au.onpause=controls;
-$('play').onclick=toggle;$('stopbtn').onclick=()=>stop();
+$('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
 
 /* ---- 曲一覧 ---- */
 const entriesOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
@@ -377,7 +399,7 @@ let listed=[];
 function markTrack(){
  if(!$('listdlg').open||!playing)return;
  let cur=-1;
- listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=au.currentTime+.3))cur=n});
+ listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=position()+.3))cur=n});
  [...$('tracks').children].forEach((b,n)=>b.classList.toggle('cur',n===cur));
 }
 $('listbtn').onclick=()=>{
@@ -409,7 +431,7 @@ function turn(d){
 }
 if('mediaSession' in navigator){
  const h=(k,f)=>navigator.mediaSession.setActionHandler(k,f);
- h('play',resume);h('pause',()=>au.pause());h('stop',()=>stop());
+ h('play',resume);h('pause',()=>au.pause());h('stop',()=>{save(true);stop()});
  h('previoustrack',()=>step(-1));h('nexttrack',()=>step(1));
 }
 if(navigator.audioSession)navigator.audioSession.type='playback';
@@ -417,8 +439,8 @@ $('sel').onchange=e=>{series=e.target.value;draw();e.target.blur()};
 const savedVolume=localStorage.getItem('my-radio-volume');
 au.volume=savedVolume===null?0.8:Math.max(0,Math.min(1,Number(savedVolume)));
 $('volume').value=au.volume;
-au.volume=.5;if(au.volume!==.5)$('volbox').hidden=true;
-au.volume=Number($('volume').value);
+const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+if(mobile){$('volbox').hidden=true;au.volume=1}
 $('volvalue').textContent=Math.round(au.volume*100)+'%';
 $('volume').oninput=e=>{
  au.volume=Number(e.target.value);
@@ -434,7 +456,7 @@ addEventListener('keydown',e=>{
   e.preventDefault();document.body.classList.add('show-wheel');return;
  }
  const f={ArrowRight:()=>step(1),ArrowLeft:()=>step(-1),ArrowUp:()=>turn(-1),ArrowDown:()=>turn(1),
-  Escape:stop}[e.key];
+  Escape:()=>{save(true);stop()}}[e.key];
  if(f){e.preventDefault();f()}
 });
 
@@ -461,6 +483,7 @@ addEventListener('resize',draw);
  db=await new Promise((ok,ng)=>{open.onsuccess=()=>ok(open.result);open.onerror=()=>ng(open.error)});
  navigator.storage?.persist?.();
  await load();
+ restore();
  if(!all.length)$('dlg').showModal();
  if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
 })();
