@@ -119,6 +119,7 @@ dialog #tracks button.cur{border-color:#fff;background:#fff3}
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
  <button id="clear">すべて削除</button>
  <p id="msg"></p>
+ <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
  <button id="close">閉じる</button>
 </dialog>
 <audio id="au"></audio>
@@ -333,15 +334,21 @@ function info(){
 const SAVE='my-radio-last';
 let pending=null, savedAt=0;              // pending: まだ反映していない再生位置
 const position=()=>pending??au.currentTime;
-let tries=0;
+// iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
+let tries=0, sent=false;
+function seekTo(t){pending=t;tries=0;sent=false;au.muted=true}
+function seekDone(){pending=null;au.muted=false}
 function applySeek(){
- if(pending===null||!au.readyState||au.seeking)return;
- const t=Math.max(0,Math.min(pending,au.duration-.5||pending));
- // 再生が始まってから目的の位置にいることを確認できたら完了
- if(!au.paused&&au.readyState>2&&(au.currentTime>=t-1.5||tries>20)){pending=null;return}
- if(Math.abs(au.currentTime-t)>1.5){tries++;au.currentTime=t}
+ if(pending===null||au.paused||au.seeking||au.readyState<3)return;
+ const t=Math.max(0,Math.min(pending,au.duration-1||pending));
+ if(!sent&&au.currentTime<.2)return;                    // まだ実際には流れていない
+ if(sent&&au.currentTime>=t+.3&&au.currentTime<t+30){seekDone();return}
+ if(!sent||au.currentTime<t-1.5){
+  if(++tries>20){seekDone();return}
+  sent=true;au.currentTime=t;
+ }
 }
-['loadedmetadata','canplay','playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
+['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
 function save(stopped=false){
  if(!playing)return;
  savedAt=Date.now();
@@ -365,9 +372,8 @@ function start(i,pos){
  track=i;
  if(url)URL.revokeObjectURL(url);
  url=URL.createObjectURL(playing.tracks[i].blob);
- pending=pos;
- tries=0;
- au.src=url;
+  au.src=url;
+ if(pos>1)seekTo(pos);else seekDone();
  au.play().catch(e=>{if(!['AbortError','NotAllowedError'].includes(e.name))$('playerHint').textContent='再生できません。⚙から読み込み直してください'});
  info();save();
 }
@@ -380,7 +386,7 @@ function tune(s){
  start(i,pos);mark();controls();
 }
 function stop(){
- playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';pending=null;au.pause();au.removeAttribute('src');au.load();
+ playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
  $('bg').style.filter='blur(40px) brightness(.4)';
  if('mediaSession' in navigator)navigator.mediaSession.metadata=null;
  mark();info();controls();
@@ -398,7 +404,7 @@ function controls(){
  $('playerHint').textContent=playing?(on?'再生中':'一時停止中'):'';
  if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?(on?'playing':'paused'):'none';
 }
-const resume=()=>{if(playing){applySeek();au.play().catch(()=>{})}else if(last)tune(last)};
+const resume=()=>{if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
 const toggle=()=>playing&&!au.paused?au.pause():resume();
 au.onplay=au.onpause=controls;
 $('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
@@ -422,7 +428,7 @@ $('listbtn').onclick=()=>{
   a.textContent=e.artist;b.append(e.title,a);
   b.onclick=()=>{
    $('listdlg').close();
-   if(playing===s&&track===e.i&&au.readyState){pending=e.start;tries=0;applySeek();au.play().catch(()=>{});info()}
+   if(playing===s&&track===e.i&&au.readyState){seekTo(e.start);au.play().catch(()=>{});info()}
    else{playing=last=s;hover=null;start(e.i,e.start);mark();controls()}
   };
   return b;
@@ -459,7 +465,12 @@ $('volume').oninput=e=>{
  localStorage.setItem('my-radio-volume',String(au.volume));
 };
 $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
-$('menu').onclick=()=>$('dlg').showModal();$('close').onclick=()=>$('dlg').close();
+const hms=t=>new Date(t*1000).toISOString().slice(11,19);
+$('menu').onclick=()=>{
+ let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
+ $('ver').textContent='バージョン 8 ／ 記憶した位置 '+(v?hms(v.time):'なし')+' ／ 現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('dlg').showModal();
+};$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
  if($('dlg').open||$('listdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle();return}
