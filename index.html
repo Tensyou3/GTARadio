@@ -93,9 +93,48 @@ main{min-width:0;overflow:hidden}
 #dellist label{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid #fff2}
 #dellist input{width:20px;height:20px;flex:none}
 dialog button:disabled{opacity:.4}
+/* 曲一覧：スクロールする場所を一覧だけにする */
+#listdlg[open]{display:flex;flex-direction:column;max-height:85vh;max-height:85dvh;overflow:hidden}
+#listdlg #tracks{position:relative;flex:1 1 auto;min-height:0;max-height:none}
+#listdlg>b,#listdlg>button{flex:none}
+#listtitle{outline:none}
+/* 下のボタン */
+footer button{min-width:0;flex:1;max-width:130px;padding:12px 4px;font-size:14px;white-space:nowrap}
+@media (orientation:landscape) and (max-height:500px){footer button{flex:none;max-width:none}}
+/* スリープタイマー */
+body input{-webkit-user-select:text;user-select:text}
+.timerow{display:flex;justify-content:center;gap:8px;margin-top:12px}
+.timecol{flex:1;text-align:center;font-size:13px}
+.timecol input{width:100%;margin-top:4px;padding:10px;font:inherit;font-size:22px;text-align:center;
+ background:#000a;color:#fff;border:1px solid #fff3;border-radius:10px}
+.drumbox{position:relative;margin-top:4px}
+.drumbox::after{content:"";position:absolute;left:0;right:0;top:80px;height:40px;pointer-events:none;
+ border-top:1px solid #fff8;border-bottom:1px solid #fff8;background:#fff1}
+.drum{height:200px;overflow-y:scroll;scroll-snap-type:y mandatory;padding:80px 0;scrollbar-width:none;
+ overscroll-behavior:contain;background:#0008;border-radius:10px}
+.drum::-webkit-scrollbar{display:none}
+.drum div{height:40px;line-height:40px;font-size:22px;scroll-snap-align:center}
+@media (orientation:landscape) and (max-height:500px){
+ #sleepdlg{padding:10px 16px;max-height:96vh}
+ #sleepdlg .timerow{margin-top:4px}
+ .drum{height:120px;padding:40px 0}
+ .drumbox::after{top:40px}
+ #sleepdlg button{display:inline-block;width:32%;margin-top:8px;padding:8px 2px;font-size:14px}
+}
+#bootrow{display:flex;align-items:center;gap:10px;margin-top:14px}
+#bootrow input{width:20px;height:20px}
+/* 起動アニメーション */
+#boot{position:fixed;inset:0;z-index:100;background:#40318d;color:#a5a0ff;overflow:hidden;cursor:pointer;
+ padding:calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) 18px calc(18px + env(safe-area-inset-left));
+ font:bold clamp(14px,4vmin,22px)/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap}
+#boot[hidden]{display:none}
+#boot i{display:inline-block;width:.65em;height:1.1em;background:currentColor;vertical-align:text-bottom;animation:blink .8s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
 </style>
 </head>
 <body>
+<div id="boot"><span id="boottext"></span><i></i></div>
+<script>try{if(localStorage.getItem('my-radio-boot')==='off')document.getElementById('boot').hidden=true}catch{}</script>
 <div id="bg"></div>
 <header>
  <button id="sprev" aria-label="前のシリーズ">◀</button>
@@ -124,9 +163,10 @@ dialog button:disabled{opacity:.4}
  <button id="play" disabled>▶ 再生</button>
  <button id="stopbtn" disabled>■ 停止</button>
  <button id="listbtn" disabled>≡ 曲一覧</button>
+ <button id="sleepbtn">⏾ タイマー</button>
 </footer>
 <dialog id="listdlg">
- <b id="listtitle"></b>
+ <b id="listtitle" tabindex="-1" autofocus></b>
  <div id="tracks"></div>
  <button id="listclose">閉じる</button>
 </dialog>
@@ -142,6 +182,7 @@ dialog button:disabled{opacity:.4}
  <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
  <button id="delopen">局を削除</button>
+ <label id="bootrow"><input id="bootopt" type="checkbox">起動アニメーション</label>
  <p id="msg"></p>
  <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
  <button id="close">閉じる</button>
@@ -152,6 +193,14 @@ dialog button:disabled{opacity:.4}
  <button id="delall">すべて選択</button>
  <button id="delok" disabled>削除</button>
  <button id="delcancel">キャンセル</button>
+</dialog>
+<dialog id="sleepdlg">
+ <b>スリープタイマー</b>
+ <div class="timerow" id="timerow"></div>
+ <p id="sleepinfo" style="margin-top:10px;font-size:14px;color:#ffd27a"></p>
+ <button id="sleepset">開始</button>
+ <button id="sleepoff">タイマーを解除</button>
+ <button id="sleepclose">閉じる</button>
 </dialog>
 <audio id="au"></audio>
 <script>
@@ -522,10 +571,84 @@ const toggle=()=>playing&&!au.paused?au.pause():resume();
 au.onplay=au.onpause=controls;
 $('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
 
+const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+
+/* ---- スリープタイマー ---- */
+const UNITS=[['時間',23],['分',59],['秒',59]];
+let sleepAt=0, chosen=[0,30,0];
+const pad2=n=>String(n).padStart(2,'0');
+for(const [name,max] of UNITS){
+ const col=document.createElement('div');col.className='timecol';col.textContent=name;
+ if(mobile){                                   // スマホ：回して選ぶ
+  const box=document.createElement('div'),d=document.createElement('div');box.className='drumbox';d.className='drum';
+  for(let i=0;i<=max;i++){const x=document.createElement('div');x.textContent=pad2(i);x.onclick=()=>d.scrollTo({top:i*40,behavior:'smooth'});d.append(x)}
+  box.append(d);col.append(box);
+ }else{                                        // PC：キーボード入力
+  const n=document.createElement('input');n.type='number';n.min=0;n.max=max;n.inputMode='numeric';n.setAttribute('aria-label',name);
+  n.onfocus=()=>n.select();col.append(n);
+ }
+ $('timerow').append(col);
+}
+const fields=()=>[...$('timerow').querySelectorAll(mobile?'.drum':'input')];
+const readTime=()=>fields().map((f,i)=>Math.max(0,Math.min(UNITS[i][1],mobile?Math.round(f.scrollTop/40):Math.floor(+f.value||0))));
+function showSleep(){
+ const left=sleepAt?Math.max(0,Math.ceil((sleepAt-Date.now())/1000)):0;
+ const t=(left>=3600?Math.floor(left/3600)+':':'')+pad2(Math.floor(left/60)%60)+':'+pad2(left%60);
+ $('sleepbtn').textContent=sleepAt?'⏾ '+t:'⏾ タイマー';
+ $('sleepinfo').textContent=sleepAt?'残り '+t:'';
+ $('sleepoff').disabled=!sleepAt;
+}
+function checkSleep(){
+ if(sleepAt&&Date.now()>=sleepAt){sleepAt=0;au.pause();save()}
+ showSleep();
+}
+setInterval(checkSleep,1000);
+au.addEventListener('timeupdate',checkSleep);     // 画面ロック中も再生に合わせて確認
+$('sleepbtn').onclick=()=>{
+ $('sleepdlg').showModal();showSleep();
+ fields().forEach((f,i)=>mobile?f.scrollTop=chosen[i]*40:f.value=chosen[i]);
+};
+$('sleepset').onclick=()=>{
+ const v=readTime(), sec=v[0]*3600+v[1]*60+v[2];
+ if(!sec){$('sleepinfo').textContent='時間を設定してください';return}
+ chosen=v;sleepAt=Date.now()+sec*1000;showSleep();$('sleepdlg').close();
+};
+$('sleepoff').onclick=()=>{sleepAt=0;showSleep()};
+$('sleepclose').onclick=()=>$('sleepdlg').close();
+
+/* ---- 起動アニメーション ---- */
+$('bootopt').checked=!$('boot').hidden;
+$('bootopt').onchange=e=>{try{localStorage.setItem('my-radio-boot',e.target.checked?'on':'off')}catch{}};
+function boot(){
+ return new Promise(done=>{
+  if($('boot').hidden)return done();
+  let timer, finished=false;
+  const end=()=>{if(finished)return;finished=true;clearTimeout(timer);removeEventListener('keydown',key,true);$('boot').hidden=true;done()};
+  const key=e=>{e.preventDefault();e.stopPropagation();end()};
+  addEventListener('keydown',key,true);$('boot').onclick=end;
+  // [文字, 1文字ずつ打つか, 次までの待ち時間ms]
+  const steps=[['    **** MY RADIO BASIC V2 ****\n\n 64K RAM SYSTEM  38911 BYTES FREE\n\n',0,500],['READY.\n',0,400],
+   ['LOAD "RADIO",8,1',1,300],['\n\nSEARCHING FOR RADIO\n',0,700],['LOADING\n',0,900],['READY.\n',0,400],['RUN',1,600]];
+  let i=0,n=0;
+  const next=()=>{
+   if(i>=steps.length)return end();
+   const [text,typed,wait]=steps[i];
+   $('boottext').textContent+=typed?text[n++]:text;
+   if(typed&&n<text.length)timer=setTimeout(next,70);
+   else{i++;n=0;timer=setTimeout(next,wait)}
+  };
+  next();
+ });
+}
+
 /* ---- 曲一覧 ---- */
 const entriesOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
  {i,start:m.start,title:m.title||t.file.replace(/\.[^.]+$/,''),artist:m.artist||''})));
 let listed=[];
+function scrollToCurrent(){
+ const box=$('tracks'), cur=box.querySelector('.cur');
+ if($('listdlg').open&&cur)box.scrollTop=cur.offsetTop-(box.clientHeight-cur.offsetHeight)/2;
+}
 function markTrack(){
  if(!$('listdlg').open||!playing)return;
  let cur=-1;
@@ -547,7 +670,7 @@ $('listbtn').onclick=()=>{
   return b;
  }));
  $('listdlg').showModal();markTrack();
- $('tracks').querySelector('.cur')?.scrollIntoView({block:'center'});
+ scrollToCurrent();requestAnimationFrame(()=>requestAnimationFrame(scrollToCurrent));setTimeout(scrollToCurrent,350);
 };
 $('listclose').onclick=()=>$('listdlg').close();
 
@@ -570,7 +693,6 @@ $('sel').onchange=e=>{series=e.target.value;draw();e.target.blur()};
 const savedVolume=localStorage.getItem('my-radio-volume');
 au.volume=savedVolume===null?0.8:Math.max(0,Math.min(1,Number(savedVolume)));
 $('volume').value=au.volume;
-const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
 if(mobile){$('volbox').hidden=true;au.volume=1}
 $('volvalue').textContent=Math.round(au.volume*100)+'%';
 $('volume').oninput=e=>{
@@ -582,11 +704,11 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 14 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 15 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
- if($('dlg').open||$('listdlg').open||$('deldlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
+ if($('dlg').open||$('listdlg').open||$('deldlg').open||$('sleepdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle();return}
  if((e.key==='q'||e.key==='Q')&&playing){
   e.preventDefault();document.body.classList.add('show-wheel');return;
@@ -615,7 +737,7 @@ $('player').addEventListener('contextmenu',e=>e.preventDefault());
 // 回転直後はサイズが確定していないことがあるので、表示領域の変化を監視して描き直す
 new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
 addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
-['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
+['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>{if(e.target.tagName!=='INPUT')e.preventDefault()}));
 (async()=>{
  const open=indexedDB.open('my-radio-2',1);
  open.onupgradeneeded=()=>open.result.createObjectStore('st',{keyPath:'key'});
@@ -623,7 +745,7 @@ addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},3
  navigator.storage?.persist?.();
  await load();
  restore();
- if(!all.length)$('dlg').showModal();
+ boot().then(()=>{if(!all.length)$('dlg').showModal()});
  if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
 })();
 </script>
