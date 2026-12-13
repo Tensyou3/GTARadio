@@ -113,7 +113,7 @@ dialog button:disabled{opacity:.4}
   <div id="playerSeries"></div>
   <div class="marquee">
    <div class="marquee-inner">
-    <span id="playerSong"></span> - <span id="playerArtist"><span></span></span>
+    <span id="playerSong"></span><span id="sep" hidden> - </span><span id="playerArtist"><span></span></span>
    </div>
   </div>
   <div id="playerHint">再生中</div>
@@ -343,7 +343,11 @@ function draw(){
   b.setAttribute('aria-label',s?s.name:'停止');
   if(s&&s.iconURL){const img=new Image();img.src=s.iconURL;img.alt='';img.onerror=()=>img.replaceWith(label(s.name).slice(0,3));b.append(img)}
   else b.textContent=s?label(s.name).slice(0,3):'⏻';
-  b.onclick=()=>{if(s)tune(s);else{save(true);stop()}};
+  b.onclick=()=>{
+   if(!s){save(true);stop()}
+   else if(playing&&s.key===playing.key){hover=null;document.body.classList.remove('show-wheel');info()}
+   else tune(s);
+  };
   b.onpointerenter=e=>{if(e.pointerType==='mouse'){hover=s||{name:'停止'};info()}};
   b.onpointerleave=()=>{hover=null;info()};
   w.append(b);
@@ -359,7 +363,7 @@ function nowTrack(){
  for(const x of t.marks)if(x.start<=position()+.3)m=x;
  return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||''};
 }
-let meta='';
+let meta='', shownIcon=null;
 function info(){
  const s=hover||playing, live=playing&&(!hover||hover===playing);
  const t=live?nowTrack():{title:'',artist:''};
@@ -369,12 +373,17 @@ function info(){
  text('song',t.title);text('artist',t.artist);
  document.body.classList.toggle('playing',!!playing);
  $('bg').style.filter='blur(40px) brightness(.4)';
- $('bg').style.backgroundImage=playing&&playing.iconURL?`url("${playing.iconURL}")`:'';
- $('stationIcon').src=playing&&playing.iconURL?playing.iconURL:'';
- $('stationIcon').style.visibility=playing&&playing.iconURL?'visible':'hidden';
+ const icon=playing&&playing.iconURL||'';
+ if(icon!==shownIcon){
+  shownIcon=icon;
+  $('bg').style.backgroundImage=icon?`url("${icon}")`:'';
+  if(icon)$('stationIcon').src=icon;else $('stationIcon').removeAttribute('src');
+  $('stationIcon').style.visibility=icon?'visible':'hidden';
+ }
  text('playerName',playing?label(playing.name):'');
  text('playerSeries',playing?label(playing.series):'');
  text('playerSong',playing?t.title:'');
+ $('sep').hidden=!(playing&&t.artist);
  const artistLine=$('playerArtist').firstElementChild;
  if(artistLine.textContent!==(playing?t.artist:''))artistLine.textContent=playing?t.artist:'';
  $('playerHint').textContent=playing?'再生中':'';
@@ -533,7 +542,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='バージョン 11 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 12 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
