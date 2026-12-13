@@ -33,6 +33,7 @@ body.playing.show-wheel #player{display:none}
 body.playing #player{display:flex}
 #stationIcon{width:clamp(112px,28vw,190px);height:clamp(112px,28vw,190px);
  border-radius:24px;object-fit:cover;border:1px solid #fff5;box-shadow:0 12px 42px #0008}
+#stationIcon.cm{object-fit:contain;background:#0006}
 #playerName{font-size:clamp(22px,5vw,34px);font-weight:750;line-height:1.2}
 #playerSeries{font-size:14px;color:#fffd}
 .marquee{width:min(88vw,520px);overflow:hidden;white-space:nowrap;
@@ -134,8 +135,10 @@ dialog button:disabled{opacity:.4}
  <pre>シリーズ名/
   局名/
     曲.mp3（1つでも複数でも可）
-    icon.png
-    info.csv</pre>
+    info.csv
+    icons/
+      icon.png（局ロゴ）
+      00-03-25.png（CM画像）</pre>
  <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
  <button id="delopen">局を削除</button>
@@ -188,6 +191,13 @@ const seconds=s=>(s||'').normalize('NFKC').split(':').reduce((a,b)=>a*60+(parseF
 // ファイル名の表記ゆれ（全角半角・大文字小文字・空白・拡張子の有無）を吸収する
 const fileKey=s=>s.split(/[\\/]/).pop().normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(AUDIO,'');
 
+// 画像名の時間を秒にする（00-03-25 / 00_03_25 / 000325 など。時間名でなければ null）
+function imageTime(name){
+ const b=name.replace(/\.[^.]+$/,'').normalize('NFKC').trim();
+ const m=b.match(/^(\d{1,2})[-_.:](\d{2})[-_.:](\d{2})$/)||b.match(/^(\d{2})(\d{2})(\d{2})$/);
+ return m?m[1]*3600+m[2]*60+ +m[3]:null;
+}
+
 /* ---- 読み込み ---- */
 const duration=blob=>new Promise((ok,ng)=>{
  const a=new Audio(),u=URL.createObjectURL(blob);
@@ -204,11 +214,14 @@ async function importEntries(entries){
  for(const e of entries){
   const p=e.path.normalize('NFC').split('/').filter(x=>x);
   const file=p[p.length-1];
-  if(p.length<3||p.includes('__MACOSX')||file.startsWith('.'))continue;
+  if(p.includes('__MACOSX')||file.startsWith('.'))continue;
+  const inIcons=p.length>1&&p[p.length-2].toLowerCase()==='icons';
+  if(inIcons)p.splice(-2,1);                       // icons は局名フォルダの一部として扱う
+  if(p.length<3||(inIcons&&!IMAGE.test(file)))continue;
   if(!(AUDIO.test(file)||IMAGE.test(file)||CSV.test(file)))continue;
   const [se,name]=p.slice(-3,-1), key=se+'/'+name;
   if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
-  groups.get(key).files.push({file,get:e.get});
+  groups.get(key).files.push({file,get:e.get,inIcons});
  }
  let count=0, keep=false;
  const dup=[...groups.keys()].filter(k=>all.some(s=>s.key===k));
@@ -238,9 +251,17 @@ async function importEntries(entries){
   }
   if(!tracks.length)continue;
   tracks.sort((a,b)=>a.order-b.order);
-  const imgs=g.files.filter(f=>IMAGE.test(f.file));
-  const img=imgs.find(f=>/^icon\./i.test(f.file))||imgs[0];
-  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,tracks};
+  // 局ロゴ: icons/icon.* → 局フォルダの icon.* → 時間名ではない画像
+  const imgs=g.files.filter(f=>IMAGE.test(f.file)).sort((a,b)=>b.inIcons-a.inIcons);
+  const img=imgs.find(f=>/^icon\./i.test(f.file))||imgs.find(f=>imageTime(f.file)===null);
+  // 時間名の画像（CMなど）
+  const cms={}, starts=new Set(tracks.flatMap(t=>t.marks.map(m=>Math.floor(m.start))));
+  for(const f of imgs){
+   const t=imageTime(f.file);if(t===null||f===img)continue;
+   if(!starts.has(t)){warns.push(g.key+'/'+f.file+'：この開始時間の行がCSVにありません');continue}
+   if(!cms[t])cms[t]=await typed(f);
+  }
+  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks};
   if(!count)stop();
   await tx('readwrite',s=>{s.put(record)});
   count++;
@@ -248,7 +269,7 @@ async function importEntries(entries){
  if(count)await load();
  $('msg').textContent=count+'局を読み込みました。'+(keep?'（登録済みの'+dup.length+'局はそのままです）':'')
   +(count||keep?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
-  +(warns.length?'\n曲名が表示できないファイル:\n'+warns.join('\n'):'')
+  +(warns.length?'\n確認が必要なファイル:\n'+warns.join('\n'):'')
   +(failed.length?'\n再生できないファイル:\n'+failed.join('\n'):'');
 }
 // zip展開（無圧縮・deflate）
@@ -313,9 +334,12 @@ $('delok').onclick=()=>run(async()=>{
 
 /* ---- 画面 ---- */
 async function load(){
- all.forEach(s=>s.iconURL&&URL.revokeObjectURL(s.iconURL));
+ all.forEach(s=>[s.iconURL,...Object.values(s.cmURLs||{})].forEach(u=>u&&URL.revokeObjectURL(u)));
  all=await tx('readonly',s=>s.getAll());
- all.forEach(s=>s.iconURL=s.icon?URL.createObjectURL(s.icon):'');
+ all.forEach(s=>{
+  s.iconURL=s.icon?URL.createObjectURL(s.icon):'';
+  s.cmURLs=Object.fromEntries(Object.entries(s.cms||{}).map(([t,b])=>[t,URL.createObjectURL(b)]));
+ });
  all.sort((a,b)=>sorter(a.series,b.series)||sorter(a.name,b.name));
  const list=[...new Set(all.map(s=>s.series))];
  if(!list.includes(series))series=list[0]||'';
@@ -361,9 +385,11 @@ function nowTrack(){
  const t=playing.tracks[track];
  let m=t.marks[0];
  for(const x of t.marks)if(x.start<=position()+.3)m=x;
- return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||''};
+ const cm=Math.floor(m?m.start:0);
+ return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||'',
+  image:playing.cmURLs[cm]||playing.iconURL, blob:(playing.cms||{})[cm]||playing.icon};
 }
-let meta='', shownIcon=null;
+let meta='', shownIcon=null, shownPicture=null;
 function info(){
  const s=hover||playing, live=playing&&(!hover||hover===playing);
  const t=live?nowTrack():{title:'',artist:''};
@@ -373,12 +399,16 @@ function info(){
  text('song',t.title);text('artist',t.artist);
  document.body.classList.toggle('playing',!!playing);
  $('bg').style.filter='blur(40px) brightness(.4)';
- const icon=playing&&playing.iconURL||'';
+ const icon=playing&&playing.iconURL||'', picture=playing?nowTrack().image:'';
  if(icon!==shownIcon){
   shownIcon=icon;
   $('bg').style.backgroundImage=icon?`url("${icon}")`:'';
-  if(icon)$('stationIcon').src=icon;else $('stationIcon').removeAttribute('src');
-  $('stationIcon').style.visibility=icon?'visible':'hidden';
+ }
+ if(picture!==shownPicture){
+  shownPicture=picture;
+  if(picture)$('stationIcon').src=picture;else $('stationIcon').removeAttribute('src');
+  $('stationIcon').style.visibility=picture?'visible':'hidden';
+  $('stationIcon').classList.toggle('cm',picture!==icon);   // CM画像は切り抜かずに全体を表示
  }
  text('playerName',playing?label(playing.name):'');
  text('playerSeries',playing?label(playing.series):'');
@@ -388,9 +418,9 @@ function info(){
  if(artistLine.textContent!==(playing?t.artist:''))artistLine.textContent=playing?t.artist:'';
  $('playerHint').textContent=playing?'再生中':'';
  if(playing&&'mediaSession' in navigator){
-  const now=nowTrack(), k=playing.key+now.title+now.artist;
+  const now=nowTrack(), k=playing.key+now.title+now.artist+now.image;
   if(k!==meta){meta=k;navigator.mediaSession.metadata=new MediaMetadata({title:now.title,artist:now.artist,
-   album:label(playing.name),artwork:playing.iconURL?[{src:playing.iconURL,type:playing.icon.type}]:[]})}
+   album:label(playing.name),artwork:now.image?[{src:now.image,type:now.blob.type}]:[]})}
  }
 }
 
@@ -517,6 +547,7 @@ $('listbtn').onclick=()=>{
   return b;
  }));
  $('listdlg').showModal();markTrack();
+ $('tracks').querySelector('.cur')?.scrollIntoView({block:'center'});
 };
 $('listclose').onclick=()=>$('listdlg').close();
 
@@ -551,7 +582,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 13 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 14 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
