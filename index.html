@@ -113,7 +113,7 @@ dialog button:disabled{opacity:.4}
   <div id="playerSeries"></div>
   <div class="marquee">
    <div class="marquee-inner">
-    <span id="playerSong"></span> <span id="playerArtist"><span></span></span>
+    <span id="playerSong"></span> - <span id="playerArtist"><span></span></span>
    </div>
   </div>
   <div id="playerHint">再生中</div>
@@ -414,10 +414,13 @@ function restore(){
  const s=v&&all.find(x=>x.key===v.key);if(!s)return;
  series=s.series;$('sel').value=series;last=s;
  if(v.stopped){draw();controls();return}
- if(mobile){draw();tune(s);return}       // モバイル版は局だけ復元（曲の位置は通常の選局と同じ）
+ // モバイル版も保存した曲・再生位置を復元する。
+ // iOSは起動直後の自動再生を拒否する場合があるため、その場合は再生ボタンで再開する。
  playing=s;draw();
- start(Math.max(0,s.tracks.findIndex(t=>t.file===v.file)),v.time||0);
- controls();   // 自動再生がブロックされた場合は「再生」ボタンで続きから
+ const savedTrack=Math.max(0,s.tracks.findIndex(t=>t.file===v.file));
+ const savedTime=Number.isFinite(Number(v.time))?Math.max(0,Number(v.time)):0;
+ start(savedTrack,savedTime);
+ controls();
 }
 addEventListener('pagehide',()=>save());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
@@ -430,7 +433,13 @@ function start(i,pos){
  url=URL.createObjectURL(playing.tracks[i].blob);
   au.src=url;
  if(pos>1)seekTo(pos);else seekDone();
- au.play().catch(e=>{if(!['AbortError','NotAllowedError'].includes(e.name))$('playerHint').textContent='再生できません。⚙から読み込み直してください'});
+ au.play().catch(e=>{
+  if(e.name==='NotAllowedError'){
+   $('playerHint').textContent='続きから再生できます。再生ボタンを押してください';
+  }else if(e.name!=='AbortError'){
+   $('playerHint').textContent='再生できません。⚙から読み込み直してください';
+  }
+ });
  info();save();
 }
 function tune(s){

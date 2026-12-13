@@ -1,4 +1,4 @@
-const C='my-radio-v11', FILES=['./','index.html','manifest.webmanifest','icon.png'];
+const C='my-radio-v12', FILES=['./','index.html','manifest.webmanifest','icon.png'];
 self.addEventListener('install',e=>e.waitUntil(
  caches.open(C).then(c=>c.addAll(FILES.map(f=>new Request(f,{cache:'reload'})))).then(()=>self.skipWaiting())));
 self.addEventListener('activate',e=>e.waitUntil(
