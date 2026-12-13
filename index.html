@@ -87,6 +87,11 @@ main{min-width:0;overflow:hidden}
  #stationIcon{width:min(34vh,150px);height:min(34vh,150px)}
  .marquee{width:100%}
 }
+#dellist{max-height:45vh;overflow:auto;margin-top:6px}
+#dellist h4{margin-top:10px;font-size:13px;color:#fffa}
+#dellist label{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid #fff2}
+#dellist input{width:20px;height:20px;flex:none}
+dialog button:disabled{opacity:.4}
 </style>
 </head>
 <body>
@@ -133,10 +138,17 @@ main{min-width:0;overflow:hidden}
     info.csv</pre>
  <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
- <button id="clear">すべて削除</button>
+ <button id="delopen">局を削除</button>
  <p id="msg"></p>
  <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
  <button id="close">閉じる</button>
+</dialog>
+<dialog id="deldlg">
+ <b>削除する局を選んでください</b>
+ <div id="dellist"></div>
+ <button id="delall">すべて選択</button>
+ <button id="delok" disabled>削除</button>
+ <button id="delcancel">キャンセル</button>
 </dialog>
 <audio id="au"></audio>
 <script>
@@ -198,8 +210,11 @@ async function importEntries(entries){
   if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
   groups.get(key).files.push({file,get:e.get});
  }
- let count=0;
+ let count=0, keep=false;
+ const dup=[...groups.keys()].filter(k=>all.some(s=>s.key===k));
+ if(dup.length)keep=!confirm('次の局は登録済みです。上書きしますか？\n（キャンセル: 今の局を残し、新しい局だけ追加）\n\n'+dup.join('\n'));
  for(const g of groups.values()){
+  if(keep&&dup.includes(g.key))continue;
   $('msg').textContent='読み込み中: '+g.key;
   g.files.sort((a,b)=>sorter(a.file,b.file));
   const typed=async f=>new Blob([await(await f.get()).arrayBuffer()],{type:MIME[f.file.split('.').pop().toLowerCase()]||''});
@@ -231,8 +246,8 @@ async function importEntries(entries){
   count++;
  }
  if(count)await load();
- $('msg').textContent=count+'局を読み込みました。'
-  +(count?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
+ $('msg').textContent=count+'局を読み込みました。'+(keep?'（登録済みの'+dup.length+'局はそのままです）':'')
+  +(count||keep?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
   +(warns.length?'\n曲名が表示できないファイル:\n'+warns.join('\n'):'')
   +(failed.length?'\n再生できないファイル:\n'+failed.join('\n'):'');
 }
@@ -268,10 +283,33 @@ $('zip').onchange=e=>{const files=[...e.target.files];run(async()=>{
  for(const f of files)entries=entries.concat(await unzip(f));
  await importEntries(entries);
 }).then(()=>e.target.value='')};
-$('clear').onclick=async()=>{
- if(!confirm('取り込んだ局をすべて削除しますか？（元のファイルは消えません）'))return;
- stop();await tx('readwrite',s=>{s.clear()});await load();$('msg').textContent='削除しました。';
+const checks=()=>[...$('dellist').querySelectorAll('input')];
+function delState(){
+ const n=checks().filter(c=>c.checked).length;
+ $('delok').disabled=!n;$('delok').textContent=n?n+'局を削除':'削除';
+}
+$('delopen').onclick=()=>{
+ let group=null;const rows=[];
+ for(const st of all){
+  if(st.series!==group){group=st.series;const h=document.createElement('h4');h.textContent=label(group);rows.push(h)}
+  const l=document.createElement('label'),c=document.createElement('input');
+  c.type='checkbox';c.value=st.key;c.onchange=delState;l.append(c,label(st.name));rows.push(l);
+ }
+ $('dellist').replaceChildren(...rows);delState();$('deldlg').showModal();
 };
+$('delall').onclick=()=>{checks().forEach(c=>c.checked=true);delState()};
+$('delcancel').onclick=()=>$('deldlg').close();
+$('delok').onclick=()=>run(async()=>{
+ const keys=checks().filter(c=>c.checked).map(c=>c.value);
+ if(!confirm(keys.length+'局を削除しますか？（元のファイルは消えません）'))return;
+ if(playing&&keys.includes(playing.key))stop();
+ await tx('readwrite',st=>{keys.forEach(k=>st.delete(k))});
+ $('deldlg').close();
+ const cur=playing&&playing.key;
+ await load();
+ if(cur){playing=all.find(x=>x.key===cur)||null;mark();info();controls()}
+ $('msg').textContent=keys.length+'局を削除しました。';
+});
 
 /* ---- 画面 ---- */
 async function load(){
@@ -486,11 +524,11 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='バージョン 10 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='バージョン 11 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
- if($('dlg').open||$('listdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
+ if($('dlg').open||$('listdlg').open||$('deldlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle();return}
  if((e.key==='q'||e.key==='Q')&&playing){
   e.preventDefault();document.body.classList.add('show-wheel');return;
