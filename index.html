@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Myラジオ">
 <meta name="theme-color" content="#111013">
@@ -71,6 +71,22 @@ button:disabled{opacity:.4;cursor:default}
 dialog #tracks button{text-align:left}
 #tracks button small{display:block;color:#fffa}
 dialog #tracks button.cur{border-color:#fff;background:#fff3}
+html{overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
+body{position:fixed;inset:0;height:auto;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+header{position:relative;z-index:3}
+main{min-width:0;overflow:hidden}
+/* スマホ横向き：ボタンを左右に置き、中央を広く使う */
+@media (orientation:landscape) and (max-height:500px){
+ body{flex-direction:row}
+ header,footer{flex:none;flex-direction:column;flex-wrap:nowrap;justify-content:center;align-items:stretch}
+ header{width:150px;padding:8px}
+ footer{width:128px;padding:8px}
+ header select{max-width:100%}
+ main{padding:4px 0}
+ #player{gap:6px;padding:4px;width:100%}
+ #stationIcon{width:min(34vh,150px);height:min(34vh,150px)}
+ .marquee{width:100%}
+}
 </style>
 </head>
 <body>
@@ -273,7 +289,8 @@ async function load(){
 const shown=()=>all.filter(s=>s.series===series);
 function draw(){
  const w=$('wheel'), box=w.parentElement;
- const D=Math.max(260,Math.min(box.clientWidth-8,box.clientHeight-8,760));
+  const pad=getComputedStyle(box);
+ const D=Math.max(180,Math.min(box.clientWidth-8,box.clientHeight-parseFloat(pad.paddingTop)-parseFloat(pad.paddingBottom)-8,760));
  w.style.width=w.style.height=D+'px';
  w.querySelectorAll('.st').forEach(x=>x.remove());
  const list=[null,...shown()], n=list.length;   // null = 電源
@@ -355,11 +372,11 @@ function save(stopped=false){
  try{localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file:playing.tracks[track].file,time:position(),stopped}))}catch{}
 }
 function restore(){
- if(mobile)return;                       // モバイル版の続きから再生は、いったん無効
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
  const s=v&&all.find(x=>x.key===v.key);if(!s)return;
  series=s.series;$('sel').value=series;last=s;
  if(v.stopped){draw();controls();return}
+ if(mobile){draw();tune(s);return}       // モバイル版は局だけ復元（曲の位置は通常の選局と同じ）
  playing=s;draw();
  start(Math.max(0,s.tracks.findIndex(t=>t.file===v.file)),v.time||0);
  controls();   // 自動再生がブロックされた場合は「再生」ボタンで続きから
@@ -469,7 +486,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='バージョン 9 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='バージョン 10 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
@@ -499,7 +516,9 @@ $('player').addEventListener('pointerdown',e=>{
  $('player').addEventListener(type,clearHold)
 );
 $('player').addEventListener('contextmenu',e=>e.preventDefault());
-addEventListener('resize',draw);
+// 回転直後はサイズが確定していないことがあるので、表示領域の変化を監視して描き直す
+new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
+addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
 ['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>e.preventDefault()));
 (async()=>{
  const open=indexedDB.open('my-radio-2',1);
