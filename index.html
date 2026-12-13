@@ -395,7 +395,8 @@ function info(){
 }
 
 /* ---- 続きから再生するための記憶 ---- */
-const SAVE='my-radio-last';
+const SAVE='my-radio-last', POS='my-radio-pos';   // POS: 局ごとの再生位置
+const positions=()=>{try{return JSON.parse(localStorage.getItem(POS))||{}}catch{return {}}};
 let pending=null, savedAt=0;              // pending: まだ反映していない再生位置
 const position=()=>pending??au.currentTime;
 // iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
@@ -413,29 +414,14 @@ function applySeek(){
  }
 }
 ['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
-const STATION_SAVE='my-radio-stations';
 function save(stopped=false){
  if(!playing)return;
  savedAt=Date.now();
- const state={key:playing.key,file:playing.tracks[track].file,time:position(),stopped};
+ const file=playing.tracks[track].file, time=position();
  try{
-  localStorage.setItem(SAVE,JSON.stringify(state));
-  // 局ごとの再生位置も保存する。別の局へ移動しても、戻ったときに続きから再生できる。
-  const stations=JSON.parse(localStorage.getItem(STATION_SAVE)||'{}');
-  stations[playing.key]={file:state.file,time:state.time};
-  localStorage.setItem(STATION_SAVE,JSON.stringify(stations));
+  localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file,time,stopped}));
+  localStorage.setItem(POS,JSON.stringify({...positions(),[playing.key]:{file,time}}));
  }catch{}
-}
-function savedStationPosition(s){
- try{
-  const stations=JSON.parse(localStorage.getItem(STATION_SAVE)||'{}');
-  const v=stations[s.key];
-  if(!v)return null;
-  const i=s.tracks.findIndex(t=>t.file===v.file);
-  if(i<0)return null;
-  const time=Number(v.time);
-  return {i,time:Number.isFinite(time)?Math.max(0,time):0};
- }catch{return null}
 }
 function restore(){
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
@@ -471,21 +457,16 @@ function start(i,pos){
  info();save();
 }
 function tune(s){
- // 切り替え前の局の再生位置を、局を変更する前に保存する。
- if(playing&&playing.key!==s.key)save();
- const saved=savedStationPosition(s);
+ save();                                   // 切り替える前の局の位置を記憶
  playing=last=s;hover=null;document.body.classList.remove('show-wheel');
- if(saved){
-  start(saved.i,saved.time);
- }else{
-  // 初めて聴く局だけ、従来どおりランダムな位置から開始する。
-  const total=s.tracks.reduce((a,t)=>a+t.dur,0);
-  let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
-  let pos=(Date.now()/1000+seed)%total,i=0;
-  while(pos>=s.tracks[i].dur&&i<s.tracks.length-1)pos-=s.tracks[i++].dur;
-  start(i,pos);
- }
- mark();controls();
+ // 聞いたことがある局は続きから。初めての局は時計に合わせた位置から
+ const v=positions()[s.key], saved=v?s.tracks.findIndex(t=>t.file===v.file):-1;
+ if(saved>=0){start(saved,Number(v.time)||0);mark();controls();return}
+ const total=s.tracks.reduce((a,t)=>a+t.dur,0);
+ let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
+ let pos=(Date.now()/1000+seed)%total,i=0;
+ while(pos>=s.tracks[i].dur&&i<s.tracks.length-1)pos-=s.tracks[i++].dur;
+ start(i,pos);mark();controls();
 }
 function stop(){
  playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
@@ -570,7 +551,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 12 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 13 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
