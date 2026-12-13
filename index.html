@@ -413,10 +413,29 @@ function applySeek(){
  }
 }
 ['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
+const STATION_SAVE='my-radio-stations';
 function save(stopped=false){
  if(!playing)return;
  savedAt=Date.now();
- try{localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file:playing.tracks[track].file,time:position(),stopped}))}catch{}
+ const state={key:playing.key,file:playing.tracks[track].file,time:position(),stopped};
+ try{
+  localStorage.setItem(SAVE,JSON.stringify(state));
+  // 局ごとの再生位置も保存する。別の局へ移動しても、戻ったときに続きから再生できる。
+  const stations=JSON.parse(localStorage.getItem(STATION_SAVE)||'{}');
+  stations[playing.key]={file:state.file,time:state.time};
+  localStorage.setItem(STATION_SAVE,JSON.stringify(stations));
+ }catch{}
+}
+function savedStationPosition(s){
+ try{
+  const stations=JSON.parse(localStorage.getItem(STATION_SAVE)||'{}');
+  const v=stations[s.key];
+  if(!v)return null;
+  const i=s.tracks.findIndex(t=>t.file===v.file);
+  if(i<0)return null;
+  const time=Number(v.time);
+  return {i,time:Number.isFinite(time)?Math.max(0,time):0};
+ }catch{return null}
 }
 function restore(){
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
@@ -452,12 +471,21 @@ function start(i,pos){
  info();save();
 }
 function tune(s){
+ // 切り替え前の局の再生位置を、局を変更する前に保存する。
+ if(playing&&playing.key!==s.key)save();
+ const saved=savedStationPosition(s);
  playing=last=s;hover=null;document.body.classList.remove('show-wheel');
- const total=s.tracks.reduce((a,t)=>a+t.dur,0);
- let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
- let pos=(Date.now()/1000+seed)%total,i=0;
- while(pos>=s.tracks[i].dur&&i<s.tracks.length-1)pos-=s.tracks[i++].dur;
- start(i,pos);mark();controls();
+ if(saved){
+  start(saved.i,saved.time);
+ }else{
+  // 初めて聴く局だけ、従来どおりランダムな位置から開始する。
+  const total=s.tracks.reduce((a,t)=>a+t.dur,0);
+  let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
+  let pos=(Date.now()/1000+seed)%total,i=0;
+  while(pos>=s.tracks[i].dur&&i<s.tracks.length-1)pos-=s.tracks[i++].dur;
+  start(i,pos);
+ }
+ mark();controls();
 }
 function stop(){
  playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
