@@ -176,9 +176,8 @@ body input{-webkit-user-select:text;user-select:text}
   局名/
     曲.mp3（1つでも複数でも可）
     info.csv
-    icons/
-      icon.png（局ロゴ）
-      00-03-25.png（CM画像）</pre>
+    icons/（任意）
+  logo/（共通ロゴ。企業名.png）</pre>
  <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
  <button id="delopen">局を削除</button>
@@ -213,7 +212,7 @@ const MIME={mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg
 let db, all=[], series='', last=null, playing=null, track=0, url, hover=null;
 
 /* ---- 保存 ---- */
-const tx=(mode,fn)=>new Promise((ok,ng)=>{const t=db.transaction('st',mode),r=fn(t.objectStore('st'));
+const tx=(mode,fn,store='st')=>new Promise((ok,ng)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));
  t.oncomplete=()=>ok(r&&r.result);t.onabort=t.onerror=()=>ng(t.error)});
 
 /* ---- CSV ---- */
@@ -235,16 +234,25 @@ function parseCSV(text){
  row.push(v);rows.push(row);
  return rows.map(r=>r.map(x=>x.trim())).filter(r=>r.some(x=>x));
 }
-const seconds=s=>(s||'').normalize('NFKC').split(':').reduce((a,b)=>a*60+(parseFloat(b)||0),0);
+// 00:03:25 / 00:03:25.500（小数点以下はミリ秒）/ 3:25.5 など
+const seconds=s=>Math.round((s||'').normalize('NFKC').trim().split(':').reduce((a,b)=>a*60+(parseFloat(b)||0),0)*1000)/1000;
+const TOL=.1;   // 曲の切り替わり判定の許容（秒）
+const logoKey=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(IMAGE,'');
+let logos={};   // 共通ロゴ { key: {blob,url} }
+async function loadLogos(){
+ Object.values(logos).forEach(l=>URL.revokeObjectURL(l.url));
+ const list=await tx('readonly',st=>st.getAll(),'logo');
+ logos=Object.fromEntries(list.map(l=>[l.key,{blob:l.blob,url:URL.createObjectURL(l.blob)}]));
+}
 
 // ファイル名の表記ゆれ（全角半角・大文字小文字・空白・拡張子の有無）を吸収する
 const fileKey=s=>s.split(/[\\/]/).pop().normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(AUDIO,'');
 
-// 画像名の時間を秒にする（00-03-25 / 00_03_25 / 000325 など。時間名でなければ null）
+// 画像名の時間をミリ秒にする（00-03-25 / 00-03-25.500 / 000325 など。時間名でなければ null）
 function imageTime(name){
  const b=name.replace(/\.[^.]+$/,'').normalize('NFKC').trim();
- const m=b.match(/^(\d{1,2})[-_.:](\d{2})[-_.:](\d{2})$/)||b.match(/^(\d{2})(\d{2})(\d{2})$/);
- return m?m[1]*3600+m[2]*60+ +m[3]:null;
+ const m=b.match(/^(\d{1,2})[-_.:](\d{2})[-_.:](\d{2})(?:[-_.](\d{1,3}))?$/)||b.match(/^(\d{2})(\d{2})(\d{2})(?:[-_.](\d{1,3}))?$/);
+ return m?(m[1]*3600+m[2]*60+ +m[3])*1000+Math.round(+('0.'+(m[4]||'0'))*1000):null;
 }
 
 /* ---- 読み込み ---- */
@@ -259,11 +267,15 @@ const duration=blob=>new Promise((ok,ng)=>{
 });
 // entries: [{path, get:()=>Promise<Blob>}]
 async function importEntries(entries){
- const groups=new Map(), failed=[], warns=[];
+ const groups=new Map(), failed=[], warns=[], logoFiles=[];
  for(const e of entries){
   const p=e.path.normalize('NFC').split('/').filter(x=>x);
   const file=p[p.length-1];
   if(p.includes('__MACOSX')||file.startsWith('.'))continue;
+  if(p.length>1&&p[p.length-2].toLowerCase()==='logo'){   // 共通ロゴ（シリーズフォルダと同じ階層の logo フォルダ）
+   if(IMAGE.test(file))logoFiles.push({file,get:e.get});
+   continue;
+  }
   const inIcons=p.length>1&&p[p.length-2].toLowerCase()==='icons';
   if(inIcons)p.splice(-2,1);                       // icons は局名フォルダの一部として扱う
   if(p.length<3||(inIcons&&!IMAGE.test(file)))continue;
@@ -271,6 +283,16 @@ async function importEntries(entries){
   const [se,name]=p.slice(-3,-1), key=se+'/'+name;
   if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
   groups.get(key).files.push({file,get:e.get,inIcons});
+ }
+ if(logoFiles.length){
+  $('msg').textContent='ロゴを読み込み中…';
+  const recs=[];
+  for(const f of logoFiles){
+   const ext=f.file.split('.').pop().toLowerCase();
+   recs.push({key:logoKey(f.file),name:f.file.replace(/\.[^.]+$/,''),blob:new Blob([await(await f.get()).arrayBuffer()],{type:MIME[ext]||''})});
+  }
+  await tx('readwrite',st=>{recs.forEach(r=>st.put(r))},'logo');
+  await loadLogos();
  }
  let count=0, keep=false;
  const dup=[...groups.keys()].filter(k=>all.some(s=>s.key===k));
@@ -283,8 +305,8 @@ async function importEntries(entries){
   let rows=[];
   const csv=g.files.find(f=>f.file.toLowerCase()==='info.csv')||g.files.find(f=>CSV.test(f.file));
   if(csv)rows=parseCSV(decode(await(await csv.get()).arrayBuffer()));
-  if(rows[0]&&/^(file|ファイル)/i.test(rows[0][0]))rows.shift();
-  const marks=rows.map(r=>({file:r[0]||'',start:seconds(r[1]),title:r[2]||'',artist:r[3]||''}));
+  if(rows[0]&&/^(file|ファイル)/i.test(rows[0][0]))rows.shift();   // 列: ファイル名,開始時間,曲名,アーティスト,ロゴ(任意)
+  const marks=rows.map(r=>({file:r[0]||'',start:seconds(r[1]),title:r[2]||'',artist:r[3]||'',logo:r[4]||''}));
   const tracks=[];
   const audios=g.files.filter(f=>AUDIO.test(f.file));
   for(const f of audios){
@@ -304,20 +326,23 @@ async function importEntries(entries){
   const imgs=g.files.filter(f=>IMAGE.test(f.file)).sort((a,b)=>b.inIcons-a.inIcons);
   const img=imgs.find(f=>/^icon\./i.test(f.file))||imgs.find(f=>imageTime(f.file)===null);
   // 時間名の画像（CMなど）
-  const cms={}, starts=new Set(tracks.flatMap(t=>t.marks.map(m=>Math.floor(m.start))));
+  const cms={}, starts=new Set(tracks.flatMap(t=>t.marks.map(m=>Math.round(m.start*1000))));
+  for(const n of new Set(tracks.flatMap(t=>t.marks.map(m=>m.logo)).filter(Boolean)))
+   if(!logos[logoKey(n)])warns.push(g.key+'：ロゴ「'+n+'」が logo フォルダにありません');
   for(const f of imgs){
    const t=imageTime(f.file);if(t===null||f===img)continue;
    if(!starts.has(t)){warns.push(g.key+'/'+f.file+'：この開始時間の行がCSVにありません');continue}
    if(!cms[t])cms[t]=await typed(f);
   }
-  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks};
+  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks,v:2};
   if(!count)stop();
   await tx('readwrite',s=>{s.put(record)});
   count++;
  }
- if(count)await load();
+ if(count||logoFiles.length)await load();
  $('msg').textContent=count+'局を読み込みました。'+(keep?'（登録済みの'+dup.length+'局はそのままです）':'')
-  +(count||keep?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
+  +(logoFiles.length?'ロゴ'+logoFiles.length+'件を登録しました。':'')
+  +(count||keep||logoFiles.length?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
   +(warns.length?'\n確認が必要なファイル:\n'+warns.join('\n'):'')
   +(failed.length?'\n再生できないファイル:\n'+failed.join('\n'):'');
 }
@@ -383,10 +408,14 @@ $('delok').onclick=()=>run(async()=>{
 
 /* ---- 画面 ---- */
 async function load(){
- all.forEach(s=>[s.iconURL,...Object.values(s.cmURLs||{})].forEach(u=>u&&URL.revokeObjectURL(u)));
+ all.forEach(s=>[s.icon&&s.iconURL,...Object.values(s.cmURLs||{})].forEach(u=>u&&URL.revokeObjectURL(u)));
+ await loadLogos();
  all=await tx('readonly',s=>s.getAll());
  all.forEach(s=>{
-  s.iconURL=s.icon?URL.createObjectURL(s.icon):'';
+  if(!s.v&&s.cms)s.cms=Object.fromEntries(Object.entries(s.cms).map(([k,b])=>[k*1000,b]));   // 旧形式（秒）→ミリ秒
+  const shared=logos[logoKey(s.name)];                 // 局アイコンが無ければ logo/局名 を使う
+  if(!s.icon&&shared)s.iconShared=shared.blob;
+  s.iconURL=s.icon?URL.createObjectURL(s.icon):shared?shared.url:'';
   s.cmURLs=Object.fromEntries(Object.entries(s.cms||{}).map(([t,b])=>[t,URL.createObjectURL(b)]));
  });
  all.sort((a,b)=>sorter(a.series,b.series)||sorter(a.name,b.name));
@@ -433,10 +462,12 @@ function mark(){
 function nowTrack(){
  const t=playing.tracks[track];
  let m=t.marks[0];
- for(const x of t.marks)if(x.start<=position()+.3)m=x;
- const cm=Math.floor(m?m.start:0);
+ for(const x of t.marks)if(x.start<=position()+TOL)m=x;
+ const ms=Math.round((m?m.start:0)*1000), L=m&&m.logo&&logos[logoKey(m.logo)];
+ // 優先順位: CSVのロゴ列 → 時間名の画像 → 局のアイコン
  return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||'',
-  image:playing.cmURLs[cm]||playing.iconURL, blob:(playing.cms||{})[cm]||playing.icon};
+  image:L?L.url:playing.cmURLs[ms]||playing.iconURL,
+  blob:L?L.blob:(playing.cms||{})[ms]||playing.icon||playing.iconShared};
 }
 let meta='', shownIcon=null, shownPicture=null;
 function info(){
@@ -652,7 +683,7 @@ function scrollToCurrent(){
 function markTrack(){
  if(!$('listdlg').open||!playing)return;
  let cur=-1;
- listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=position()+.3))cur=n});
+ listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=position()+TOL))cur=n});
  [...$('tracks').children].forEach((b,n)=>b.classList.toggle('cur',n===cur));
 }
 $('listbtn').onclick=()=>{
@@ -664,8 +695,8 @@ $('listbtn').onclick=()=>{
   a.textContent=e.artist;b.append(e.title,a);
   b.onclick=()=>{
    $('listdlg').close();
-   if(playing===s&&track===e.i&&au.readyState){seekTo(e.start);au.play().catch(()=>{});info()}
-   else{playing=last=s;hover=null;start(e.i,e.start);mark();controls()}
+   if(playing===s&&track===e.i&&au.readyState){seekTo(e.start+.02);au.play().catch(()=>{});info()}
+   else{playing=last=s;hover=null;start(e.i,e.start+.02);mark();controls()}
   };
   return b;
  }));
@@ -704,7 +735,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 15 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 16 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
@@ -739,8 +770,10 @@ new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
 addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
 ['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>{if(e.target.tagName!=='INPUT')e.preventDefault()}));
 (async()=>{
- const open=indexedDB.open('my-radio-2',1);
- open.onupgradeneeded=()=>open.result.createObjectStore('st',{keyPath:'key'});
+ const open=indexedDB.open('my-radio-2',2);
+ open.onupgradeneeded=()=>{const d=open.result;
+  if(!d.objectStoreNames.contains('st'))d.createObjectStore('st',{keyPath:'key'});
+  if(!d.objectStoreNames.contains('logo'))d.createObjectStore('logo',{keyPath:'key'})};
  db=await new Promise((ok,ng)=>{open.onsuccess=()=>ok(open.result);open.onerror=()=>ng(open.error)});
  navigator.storage?.persist?.();
  await load();
