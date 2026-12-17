@@ -53,10 +53,20 @@ body.playing #player{display:flex}
 .spectrumTop,.spectrumScale{display:flex;justify-content:space-between;align-items:center}
 .spectrumTop{height:12px;color:#b7d98d}
 .spectrumStereo{color:#e1d879}
-#spectrum{display:block;width:100%;height:57px;margin-top:2px}
+    #spectrum {
+        display: block;
+        width: 100%;
+        height: 57px;
+        margin-top: 2px;
+        filter: drop-shadow(0 0 3px #8cff4d66);
+    }
 .spectrumScale{font-size:8px;color:#91ad70;padding:0 2px}
 @media (orientation:landscape) and (max-height:500px){
- #spectrumPanel{width:min(72vw,330px);height:72px;padding:4px 8px}
+    #spectrumPanel {
+        width: min(72vw,330px);
+        height: 72px;
+        padding: 4px 8px
+    }
  #spectrum{height:39px}
  .spectrumTop{height:10px}
 }
@@ -246,30 +256,47 @@ function setupSpectrum(){
   return true;
  }catch(e){analyser=null;audioContext=null;spectrumSource=null;return false}
 }
-function drawSpectrum(){
- const canvas=$('spectrum'),ctx=canvas.getContext('2d');
- if(!ctx)return;
- const w=canvas.width,h=canvas.height;
- ctx.clearRect(0,0,w,h);ctx.fillStyle='#080e08';ctx.fillRect(0,0,w,h);
- ctx.strokeStyle='#45613b55';ctx.lineWidth=1;
- for(let y=20;y<h;y+=20){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
- if(analyser&&spectrumData){
-  analyser.getByteFrequencyData(spectrumData);
-  const bars=32,gap=6,bw=(w-gap*(bars-1))/bars;
-  for(let i=0;i<bars;i++){
-   const a=Math.floor(Math.pow(i/bars,2.15)*spectrumData.length);
-   const b=Math.max(a+1,Math.floor(Math.pow((i+1)/bars,2.15)*spectrumData.length));
-   let v=0;for(let j=a;j<b;j++)v=Math.max(v,spectrumData[j]);
-   const height=Math.max(2,(v/255)*(h-9)),x=i*(bw+gap),bottom=h-3,segH=5,segGap=2;
-   const count=Math.floor(height/(segH+segGap));
-   for(let j=0;j<count;j++){
-    const y=bottom-(j+1)*(segH+segGap),level=j/(h/(segH+segGap));
-    ctx.fillStyle=level>.78?'#e2d95b':level>.52?'#b6dc58':'#69c94c';
-    ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=5;ctx.fillRect(x,y,bw,segH);
-   }
+function drawSpectrum() {
+  const canvas = $('spectrum'), ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#080e08';
+  ctx.fillRect(0, 0, w, h);
+
+  // 背景グリッド
+  ctx.strokeStyle = '#45613b55';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let y = 20; y < h; y += 20) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
   }
-  ctx.shadowBlur=0;
- }
+  ctx.stroke();
+
+  if (analyser && spectrumData) {
+    analyser.getByteFrequencyData(spectrumData);
+    const bars = 32, gap = 6, bw = (w - gap * (bars - 1)) / bars;
+    const bottom = h - 3, segH = 5, segGap = 2;
+    const maxSeg = h / (segH + segGap);
+
+    for (let i = 0; i < bars; i++) {
+      const a = Math.floor(Math.pow(i / bars, 2.15) * spectrumData.length);
+      const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.15) * spectrumData.length));
+      let v = 0;
+      for (let j = a; j < b; j++) v = Math.max(v, spectrumData[j]);
+      const height = Math.max(2, (v / 255) * (h - 9));
+      const x = i * (bw + gap);
+      const count = Math.floor(height / (segH + segGap));
+
+      for (let j = 0; j < count; j++) {
+        const y = bottom - (j + 1) * (segH + segGap);
+        const level = j / maxSeg;
+        ctx.fillStyle = level > 0.78 ? '#e2d95b' : level > 0.52 ? '#b6dc58' : '#69c94c';
+        ctx.fillRect(x, y, bw, segH);
+      }
+    }
+  }
 }
 function animateSpectrum(){
  if(spectrumFrame)return;
@@ -768,6 +795,15 @@ function boot() {
     tick();
   });
 }
+
+    /* ---- 起動アニメーション設定の反映と保存 ---- */
+    const bootOpt = $('bootopt');
+    bootOpt.checked = localStorage.getItem('my-radio-boot') !== 'off';
+    bootOpt.onchange = () => {
+        try {
+            localStorage.setItem('my-radio-boot', bootOpt.checked ? 'on' : 'off');
+        } catch {}
+    };
 
 
 /* ---- 曲一覧 ---- */
