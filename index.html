@@ -257,6 +257,7 @@ function setupSpectrum(){
  }catch(e){analyser=null;audioContext=null;spectrumSource=null;return false}
 }
 function drawSpectrum() {
+    if (au.seeking) return;
   const canvas = $('spectrum'), ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = canvas.width, h = canvas.height;
@@ -627,10 +628,14 @@ function applySeek(){
  const t=Math.max(0,Math.min(pending,au.duration-1||pending));
  if(!sent&&au.currentTime<.2)return;                    // まだ実際には流れていない
  if(sent&&au.currentTime>=t+.3&&au.currentTime<t+30){seekDone();return}
- if(!sent||au.currentTime<t-1.5){
-  if(++tries>20){seekDone();return}
-  sent=true;au.currentTime=t;
- }
+ if (!sent) {
+  if (++tries > 10) { seekDone(); return }
+  sent = true;
+  au.currentTime = t;
+} else if (Math.abs(au.currentTime - t) < 1.5) {
+  // 目的地付近（±1.5秒以内）に到達したら完了
+  seekDone();
+}
 }
 ['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
 function save(stopped=false){
@@ -827,11 +832,22 @@ $('listbtn').onclick=()=>{
  $('tracks').replaceChildren(...listed.map(e=>{
   const b=document.createElement('button'),a=document.createElement('small');
   a.textContent=e.artist;b.append(e.title,a);
-  b.onclick=()=>{
-   $('listdlg').close();
-   if(playing===s&&track===e.i&&au.readyState){seekTo(e.start+.02);au.play().catch(()=>{});info()}
-   else{playing=last=s;hover=null;start(e.i,e.start+.02);mark();controls()}
-  };
+  b.onclick = () => {
+  $('listdlg').close();
+  if (playing === s && track === e.i && au.readyState) {
+    // すでに読み込み済みなら、そのまま直接移動する
+    seekDone(); // 念のため保留中のシークを解除
+    au.currentTime = e.start + 0.02;
+    au.play().catch(() => {});
+    info();
+  } else {
+    playing = last = s;
+    hover = null;
+    start(e.i, e.start + 0.02);
+    mark();
+    controls();
+  }
+};
   return b;
  }));
  $('listdlg').showModal();markTrack();
