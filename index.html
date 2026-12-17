@@ -42,6 +42,24 @@ body.playing #player{display:flex}
  animation:marquee 18s linear infinite}
 @keyframes marquee{to{transform:translateX(-100%)}}
 #playerHint{font-size:12px;color:#fffc;margin-top:4px}
+#spectrumPanel{
+ width:min(88vw,430px);height:94px;padding:7px 10px 5px;margin:0 0 2px;
+ background:linear-gradient(180deg,#10190f,#080d08);
+ border:1px solid #71805b;border-radius:5px;
+ box-shadow:inset 0 0 14px #000,0 2px 10px #0008;
+ color:#a8d77a;font:9px ui-monospace,Menlo,Consolas,monospace;
+ text-shadow:0 0 5px #8cff4d88;letter-spacing:.12em;
+}
+.spectrumTop,.spectrumScale{display:flex;justify-content:space-between;align-items:center}
+.spectrumTop{height:12px;color:#b7d98d}
+.spectrumStereo{color:#e1d879}
+#spectrum{display:block;width:100%;height:57px;margin-top:2px}
+.spectrumScale{font-size:8px;color:#91ad70;padding:0 2px}
+@media (orientation:landscape) and (max-height:500px){
+ #spectrumPanel{width:min(72vw,330px);height:72px;padding:4px 8px}
+ #spectrum{height:39px}
+ .spectrumTop{height:10px}
+}
 button,select,.btn{background:#0009;color:#fff;border:1px solid #fff3;border-radius:10px;
  padding:9px 14px;font:inherit;cursor:pointer}
 select{max-width:55vw;text-align:center}
@@ -149,6 +167,11 @@ body input{-webkit-user-select:text;user-select:text}
  </div></div>
  <section id="player" aria-live="polite">
   <img id="stationIcon" alt="局アイコン" draggable="false">
+  <div id="spectrumPanel" aria-label="音楽スペクトラムアナライザー">
+   <div class="spectrumTop"><span>FREQUENCY ANALYZER</span><span class="spectrumStereo">STEREO</span></div>
+   <canvas id="spectrum" width="640" height="120"></canvas>
+   <div class="spectrumScale"><span>LOW</span><span>MID</span><span>HIGH</span></div>
+  </div>
   <div id="playerName"></div>
   <div id="playerSeries"></div>
   <div class="marquee">
@@ -204,6 +227,65 @@ body input{-webkit-user-select:text;user-select:text}
 <audio id="au"></audio>
 <script>
 const $=id=>document.getElementById(id), au=$('au');
+
+/* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
+let audioContext=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
+function setupSpectrum(){
+ if(analyser)return true;
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC)return false;
+ try{
+  audioContext=new AC();
+  analyser=audioContext.createAnalyser();
+  analyser.fftSize=512;
+  analyser.smoothingTimeConstant=.78;
+  spectrumData=new Uint8Array(analyser.frequencyBinCount);
+  spectrumSource=audioContext.createMediaElementSource(au);
+  spectrumSource.connect(analyser);
+  analyser.connect(audioContext.destination);
+  return true;
+ }catch(e){analyser=null;audioContext=null;spectrumSource=null;return false}
+}
+function drawSpectrum(){
+ const canvas=$('spectrum'),ctx=canvas.getContext('2d');
+ if(!ctx)return;
+ const w=canvas.width,h=canvas.height;
+ ctx.clearRect(0,0,w,h);ctx.fillStyle='#080e08';ctx.fillRect(0,0,w,h);
+ ctx.strokeStyle='#45613b55';ctx.lineWidth=1;
+ for(let y=20;y<h;y+=20){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(w,y);ctx.stroke()}
+ if(analyser&&spectrumData){
+  analyser.getByteFrequencyData(spectrumData);
+  const bars=32,gap=6,bw=(w-gap*(bars-1))/bars;
+  for(let i=0;i<bars;i++){
+   const a=Math.floor(Math.pow(i/bars,2.15)*spectrumData.length);
+   const b=Math.max(a+1,Math.floor(Math.pow((i+1)/bars,2.15)*spectrumData.length));
+   let v=0;for(let j=a;j<b;j++)v=Math.max(v,spectrumData[j]);
+   const height=Math.max(2,(v/255)*(h-9)),x=i*(bw+gap),bottom=h-3,segH=5,segGap=2;
+   const count=Math.floor(height/(segH+segGap));
+   for(let j=0;j<count;j++){
+    const y=bottom-(j+1)*(segH+segGap),level=j/(h/(segH+segGap));
+    ctx.fillStyle=level>.78?'#e2d95b':level>.52?'#b6dc58':'#69c94c';
+    ctx.shadowColor=ctx.fillStyle;ctx.shadowBlur=5;ctx.fillRect(x,y,bw,segH);
+   }
+  }
+  ctx.shadowBlur=0;
+ }
+}
+function animateSpectrum(){
+ if(spectrumFrame)return;
+ const loop=()=>{
+  spectrumFrame=0;
+  if(au.paused||!playing){drawSpectrum();return}
+  drawSpectrum();spectrumFrame=requestAnimationFrame(loop);
+ };
+ spectrumFrame=requestAnimationFrame(loop);
+}
+function stopSpectrum(){
+ if(spectrumFrame){cancelAnimationFrame(spectrumFrame);spectrumFrame=0}
+ drawSpectrum();
+}
+au.addEventListener('playing',animateSpectrum);
+au.addEventListener('pause',stopSpectrum);
 const sorter=new Intl.Collator('ja',{numeric:true}).compare;
 const label=s=>s.replace(/^\d+_/,'');
 const AUDIO=/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i, IMAGE=/\.(png|jpe?g|webp|gif|svg)$/i, CSV=/\.csv$/i;
@@ -552,6 +634,8 @@ au.addEventListener('pause',()=>save());
 
 /* ---- 再生（時計に合わせた位置から流れる） ---- */
 function start(i,pos){
+ setupSpectrum();
+ if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});
  track=i;
  if(url)URL.revokeObjectURL(url);
  url=URL.createObjectURL(playing.tracks[i].blob);
@@ -597,7 +681,7 @@ function controls(){
  $('playerHint').textContent=playing?(on?'再生中':'一時停止中'):'';
  if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?(on?'playing':'paused'):'none';
 }
-const resume=()=>{if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
+const resume=()=>{setupSpectrum();if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
 const toggle=()=>playing&&!au.paused?au.pause():resume();
 au.onplay=au.onpause=controls;
 $('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
@@ -648,29 +732,43 @@ $('sleepoff').onclick=()=>{sleepAt=0;showSleep()};
 $('sleepclose').onclick=()=>$('sleepdlg').close();
 
 /* ---- 起動アニメーション ---- */
-$('bootopt').checked=!$('boot').hidden;
-$('bootopt').onchange=e=>{try{localStorage.setItem('my-radio-boot',e.target.checked?'on':'off')}catch{}};
-function boot(){
- return new Promise(done=>{
-  if($('boot').hidden)return done();
-  let timer, finished=false;
-  const end=()=>{if(finished)return;finished=true;clearTimeout(timer);removeEventListener('keydown',key,true);$('boot').hidden=true;done()};
-  const key=e=>{e.preventDefault();e.stopPropagation();end()};
-  addEventListener('keydown',key,true);$('boot').onclick=end;
-  // [文字, 1文字ずつ打つか, 次までの待ち時間ms]
-  const steps=[['    **** MY RADIO BASIC V2 ****\n\n 64K RAM SYSTEM  38911 BYTES FREE\n\n',0,500],['READY.\n',0,400],
-   ['LOAD "RADIO",8,1',1,300],['\n\nSEARCHING FOR RADIO\n',0,700],['LOADING\n',0,900],['READY.\n',0,400],['RUN',1,600]];
-  let i=0,n=0;
-  const next=()=>{
-   if(i>=steps.length)return end();
-   const [text,typed,wait]=steps[i];
-   $('boottext').textContent+=typed?text[n++]:text;
-   if(typed&&n<text.length)timer=setTimeout(next,70);
-   else{i++;n=0;timer=setTimeout(next,wait)}
-  };
-  next();
- });
+function boot() {
+  return new Promise(done => {
+    if ($('boot').hidden) return done();
+    let timer, finished = false;
+    const end = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      removeEventListener('keydown', key, true);
+      $('boot').style.transition = 'opacity 0.35s ease';
+      $('boot').style.opacity = '0';
+      setTimeout(() => {
+        $('boot').hidden = true;
+        $('boot').style.opacity = '1';
+        done();
+      }, 350);
+    };
+    const key = e => { e.preventDefault(); e.stopPropagation(); end(); };
+    addEventListener('keydown', key, true);
+    $('boot').onclick = end;
+
+    let pct = 0;
+    const tick = () => {
+      if (pct > 100) return end();
+      const bars = Math.floor(pct / 5); // 20段階のバー
+      const barStr = '█'.repeat(bars) + '░'.repeat(20 - bars);
+      $('boottext').textContent = `MY RADIO\n\n${barStr}  ${pct}%\n\nLOADING AUDIO STREAM...`;
+      
+      // 進み方に緩急をつけてリアルな読み込み感を出す
+      const step = Math.floor(Math.random() * 12) + 4;
+      pct = pct < 100 && pct + step > 100 ? 100 : pct + step;
+      timer = setTimeout(tick, pct === 100 ? 400 : 80);
+    };
+    tick();
+  });
 }
+
 
 /* ---- 曲一覧 ---- */
 const entriesOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
