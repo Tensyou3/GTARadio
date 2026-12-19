@@ -629,7 +629,9 @@ let tries=0, sent=false;
 function seekTo(t){jumping=null;clearInterval(jumpPoll);clearTimeout(jumpTimer);pending=t;tries=0;sent=false;setMute(true)}
 function seekDone(){pending=null;endJump()}
 let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
-const PRE=.45;   // 移動先の少し手前から再生し、その助走の間だけ消音する（曲の頭を欠かさないため）
+// 曲の移動時の調整値（秒）。PRE: 移動先の何秒手前から再生するか / AFTER: 移動先で何秒進んだら消音を解除するか
+// 古い音が戻ってきたら PRE=.3, AFTER=0 に、曲の頭が欠けるなら AFTER を小さくします
+const PRE=0, AFTER=.05;
 function jumpTo(t){
  pending=null;
  setMute(true);
@@ -643,7 +645,7 @@ function watchJump(t){
  clearInterval(jumpPoll);clearTimeout(jumpTimer);
  jumping={t,seeked:false};
  jumpPoll=setInterval(()=>{
-  if(jumping&&jumping.seeked&&!au.paused&&au.currentTime>=jumping.t-.01&&au.currentTime<jumping.t+10)seekDone();
+  if(jumping&&jumping.seeked&&!au.paused&&au.currentTime>=jumping.t+AFTER-.01&&au.currentTime<jumping.t+10)seekDone();
  },15);
  jumpTimer=setTimeout(seekDone,4000);  // 保険
 }
@@ -908,7 +910,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 21 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 22 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
