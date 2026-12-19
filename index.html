@@ -645,9 +645,9 @@ function seekDone(){
  setMute(false);
 }
 let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
-// PRE: 移動先より少し手前から再生し、デコード／出力の立ち上がりを確保する。
-// AFTER: 移動先に到達したことを確認してから消音を解除する。
-const PRE=.04, AFTER=.015;
+// PRE: 移動先より手前から再生し、デコード／出力の立ち上がりを確保する。
+// AFTER: 0にして、曲の開始位置より後で消音解除されないようにする。
+const PRE=.06, AFTER=0;
 function jumpTo(t){
  clearSeekState();
  setMute(true);
@@ -895,12 +895,12 @@ $('listbtn').onclick=()=>{
   $('listdlg').close();
   if (playing === s && track === e.i && au.readyState) {
     // すでに読み込み済みなら、そのまま直接移動する
-    jumpTo(e.start + 0.02);
+    jumpTo(e.start);
     info();
   } else {
     playing = last = s;
     hover = null;
-    start(e.i, e.start + 0.02);
+    start(e.i, e.start);
     mark();
     controls();
   }
@@ -942,7 +942,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 23 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 23.1 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
