@@ -626,43 +626,68 @@ let pending=null, savedAt=0;              // pending: まだ反映していな�
 const position=()=>pending??au.currentTime;
 // iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
 let tries=0, sent=false;
-function seekTo(t){jumping=null;clearInterval(jumpPoll);clearTimeout(jumpTimer);pending=t;tries=0;sent=false;setMute(true)}
-function seekDone(){pending=null;endJump()}
-let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
-// 曲の移動時の調整値（秒）。PRE: 移動先の何秒手前から再生するか / AFTER: 移動先で何秒進んだら消音を解除するか
-// 古い音が戻ってきたら PRE=.3, AFTER=0 に、曲の頭が欠けるなら AFTER を小さくします
-const PRE=.04, AFTER=.045;
-function jumpTo(t){
+function clearSeekState(){
  pending=null;
- setMute(true);
- watchJump(t);
- au.pause();                          // 出力に残っている古い音を捨てる
- au.currentTime=Math.max(0,t-PRE);
- au.play().catch(()=>{});
+ jumping=null;
+ clearInterval(jumpPoll);
+ clearTimeout(jumpTimer);
+ jumpPoll=jumpTimer=0;
+ tries=0;
+ sent=false;
 }
-// 目的の位置に再生が達した瞬間に消音を解除する（細かく確認する）
+function seekTo(t){
+ clearSeekState();
+ pending=t;
+ setMute(true);
+}
+function seekDone(){
+ clearSeekState();
+ setMute(false);
+}
+let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
+// PRE: 移動先より少し手前から再生し、デコード／出力の立ち上がりを確保する。
+// AFTER: 移動先に到達したことを確認してから消音を解除する。
+const PRE=.04, AFTER=.015;
+function jumpTo(t){
+ clearSeekState();
+ setMute(true);
+ const target=Math.max(0,t-PRE);
+ watchJump(t);
+ au.pause();
+ try{au.currentTime=target}catch(e){seekDone();return}
+ au.play().catch(()=>{seekDone()});
+}
+// そのジャンプ専用の監視だけが消音を解除できるよう、状態オブジェクトを照合する。
 function watchJump(t){
  clearInterval(jumpPoll);clearTimeout(jumpTimer);
- jumping={t,seeked:false};
+ const state={t,seeked:false};
+ jumping=state;
  jumpPoll=setInterval(()=>{
-  if(jumping&&jumping.seeked&&!au.paused&&au.currentTime>=jumping.t+AFTER-.01&&au.currentTime<jumping.t+10)seekDone();
- },15);
- jumpTimer=setTimeout(seekDone,4000);  // 保険
+  if(jumping===state&&state.seeked&&!au.paused&&
+     au.currentTime>=state.t+AFTER-.01&&au.currentTime<state.t+10)seekDone();
+ },20);
+ jumpTimer=setTimeout(()=>{if(jumping===state)seekDone()},5000);
 }
-function endJump(){jumping=null;clearInterval(jumpPoll);clearTimeout(jumpTimer);setMute(false)}
+function endJump(){
+ jumping=null;
+ clearInterval(jumpPoll);clearTimeout(jumpTimer);
+ jumpPoll=jumpTimer=0;
+ setMute(false);
+}
 au.addEventListener('seeked',()=>{if(jumping)jumping.seeked=true});
 function applySeek(){
  if(pending===null||au.paused||au.seeking||au.readyState<3)return;
  const t=Math.max(0,Math.min(pending,au.duration-1||pending));
- if(!sent&&au.currentTime<.2)return;                    // まだ実際には流れていない
-  if (!sent) {
-  if (++tries > 10) { seekDone(); return }
-  sent = true;sentAt = Date.now();
+ if(!sent&&au.currentTime<.2)return; // iOSでは再生開始後にシークする
+ if(!sent){
+  if(++tries>10){seekDone();return}
+  sent=true;
+  sentAt=Date.now();
   watchJump(t);
-  au.currentTime = Math.max(0, t - PRE);
-} else if (Date.now() - sentAt > 4000) {
-  seekDone();   // 保険: 4秒たっても進まなければ消音を解除
-}
+  try{au.currentTime=Math.max(0,t-PRE)}catch(e){seekDone()}
+ }else if(Date.now()-sentAt>5000){
+  seekDone();
+ }
 }
 ['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
 function save(stopped=false){
@@ -695,11 +720,18 @@ au.addEventListener('pause',()=>save());
 function start(i,pos){
  setupSpectrum();
  if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});
+ // 前の曲の再生・シーク監視を先に止め、古い音源の処理が新しい曲へ残らないようにする。
+ au.pause();
+ clearSeekState();
+ setMute(true);
  track=i;
- if(url)URL.revokeObjectURL(url);
+ const oldUrl=url;
  url=URL.createObjectURL(playing.tracks[i].blob);
-  au.src=url;
+ au.src=url;
+ au.load();
+ if(oldUrl)URL.revokeObjectURL(oldUrl);
  if(pos>1)seekTo(pos);else seekDone();
+ // iOSのユーザー操作による再生開始を妨げないよう、canplay待ちはせず直ちにplayする。
  au.play().catch(e=>{
   if(e.name==='NotAllowedError'){
    $('playerHint').textContent='続きから再生できます。再生ボタンを押してください';
@@ -910,7 +942,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 22.13 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 23 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
