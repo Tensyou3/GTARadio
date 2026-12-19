@@ -631,7 +631,7 @@ function seekDone(){pending=null;endJump()}
 let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
 // 曲の移動時の調整値（秒）。PRE: 移動先の何秒手前から再生するか / AFTER: 移動先で何秒進んだら消音を解除するか
 // 古い音が戻ってきたら PRE=.3, AFTER=0 に、曲の頭が欠けるなら AFTER を小さくします
-const PRE=0, AFTER=.05;
+const PRE=.003, AFTER=.004;
 function jumpTo(t){
  pending=null;
  setMute(true);
