@@ -626,9 +626,23 @@ let pending=null, savedAt=0;              // pending: まだ反映していな�
 const position=()=>pending??au.currentTime;
 // iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
 let tries=0, sent=false;
-function seekTo(t){pending=t;tries=0;sent=false;setMute(true)}
-function seekDone(){pending=null;setMute(false)}
-let jumpTimer=0;
+function seekTo(t){jumping=null;clearTimeout(jumpTimer);pending=t;tries=0;sent=false;setMute(true)}
+function seekDone(){pending=null;endJump()}
+let jumpTimer=0, jumping=null, sentAt=0;
+function jumpTo(t){
+ pending=null;clearTimeout(jumpTimer);
+ setMute(true);
+ jumping={t,seeked:false};
+ au.pause();                          // 出力に残っている古い音を捨てる
+ au.currentTime=t;
+ au.play().catch(()=>{});
+ jumpTimer=setTimeout(endJump,4000);  // 保険
+}
+function endJump(){jumping=null;clearTimeout(jumpTimer);setMute(false)}
+au.addEventListener('seeked',()=>{if(jumping)jumping.seeked=true});
+au.addEventListener('timeupdate',()=>{
+ if(jumping&&jumping.seeked&&!au.paused&&au.currentTime>=jumping.t+.4&&au.currentTime<jumping.t+10)endJump();
+});
 function applySeek(){
  if(pending===null||au.paused||au.seeking||au.readyState<3)return;
  const t=Math.max(0,Math.min(pending,au.duration-1||pending));
@@ -636,11 +650,10 @@ function applySeek(){
  if(sent&&au.currentTime>=t+.3&&au.currentTime<t+30){seekDone();return}
  if (!sent) {
   if (++tries > 10) { seekDone(); return }
-  sent = true;
+  sent = true;sentAt = Date.now();
   au.currentTime = t;
-} else if (Math.abs(au.currentTime - t) < 1.5) {
-  // 目的地付近（±1.5秒以内）に到達したら完了
-  seekDone();
+} else if (Date.now() - sentAt > 4000) {
+  seekDone();   // 保険: 4秒たっても進まなければ消音を解除
 }
 }
 ['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
@@ -842,15 +855,7 @@ $('listbtn').onclick=()=>{
   $('listdlg').close();
   if (playing === s && track === e.i && au.readyState) {
     // すでに読み込み済みなら、そのまま直接移動する
-    seekDone(); // 念のため保留中のシークを解除
-    clearTimeout(jumpTimer);
-    setMute(true);
-    const target = e.start + 0.02;
-    const unmute = () => { clearTimeout(jumpTimer); jumpTimer = setTimeout(() => { if (pending === null) setMute(false) }, 150) };
-    au.addEventListener('seeked', unmute, { once: true });
-    jumpTimer = setTimeout(() => { if (pending === null) setMute(false) }, 3000);   // 念のための保険
-    au.currentTime = target;
-    au.play().catch(() => {});
+    jumpTo(e.start + 0.02);
     info();
   } else {
     playing = last = s;
@@ -897,7 +902,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 19 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 20 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
