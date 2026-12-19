@@ -1,0 +1,961 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Myラジオ">
+<meta name="theme-color" content="#111013">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon.png">
+<title>GTA Radio</title>
+<style>
+*{box-sizing:border-box;margin:0}
+body,body *{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+img{pointer-events:none;-webkit-user-drag:none}
+html,body{height:100%}
+body{background:#111013;color:#fff;font:16px system-ui,sans-serif;overflow:hidden;
+ display:flex;flex-direction:column;-webkit-user-select:none;user-select:none}
+#bg{position:fixed;inset:-60px;background:center/cover no-repeat;filter:blur(40px) brightness(.4);z-index:-1}
+header{display:flex;gap:8px;align-items:center;justify-content:center;flex-wrap:wrap;
+ padding:calc(10px + env(safe-area-inset-top)) 10px 4px}
+#volbox[hidden]{display:none}
+#volbox{display:flex;align-items:center;gap:6px;background:#0009;border:1px solid #fff3;
+ border-radius:10px;padding:6px 10px;font-size:13px}
+#volume{width:clamp(76px,14vw,120px);accent-color:#fff;cursor:pointer}
+#volvalue{min-width:3ch;text-align:right;font-variant-numeric:tabular-nums}
+main{position:relative}
+#wheel{transition:opacity .2s,transform .2s}
+body.playing:not(.show-wheel) #wheel{display:none}
+body.playing.show-wheel #player{display:none}
+#player{display:none;width:min(88vw,560px);text-align:center;align-items:center;flex-direction:column;
+ gap:14px;padding:24px 18px;text-shadow:0 2px 10px #000b}
+body.playing #player{display:flex}
+#stationIcon{width:clamp(112px,28vw,190px);height:clamp(112px,28vw,190px);
+ border-radius:24px;object-fit:cover;border:1px solid #fff5;box-shadow:0 12px 42px #0008}
+#stationIcon.cm{object-fit:contain;background:#0006}
+#playerName{font-size:clamp(22px,5vw,34px);font-weight:750;line-height:1.2}
+#playerSeries{font-size:14px;color:#fffd}
+.marquee{width:min(88vw,520px);overflow:hidden;white-space:nowrap;
+ mask-image:linear-gradient(90deg,transparent,#000 7%,#000 93%,transparent)}
+.marquee-inner{display:inline-block;padding-left:100%;font-size:clamp(17px,3.6vw,23px);
+ animation:marquee 18s linear infinite}
+@keyframes marquee{to{transform:translateX(-100%)}}
+#playerHint{font-size:12px;color:#fffc;margin-top:4px}
+#spectrumPanel{
+ width:min(88vw,430px);height:94px;padding:7px 10px 5px;margin:0 0 2px;
+ background:linear-gradient(180deg,#10190f,#080d08);
+ border:1px solid #71805b;border-radius:5px;
+ box-shadow:inset 0 0 14px #000,0 2px 10px #0008;
+ color:#a8d77a;font:9px ui-monospace,Menlo,Consolas,monospace;
+ text-shadow:0 0 5px #8cff4d88;letter-spacing:.12em;
+}
+.spectrumTop,.spectrumScale{display:flex;justify-content:space-between;align-items:center}
+.spectrumTop{height:12px;color:#b7d98d}
+.spectrumStereo{color:#e1d879}
+    #spectrum {
+        display: block;
+        width: 100%;
+        height: 57px;
+        margin-top: 2px;
+        filter: drop-shadow(0 0 3px #8cff4d66);
+    }
+.spectrumScale{font-size:8px;color:#91ad70;padding:0 2px}
+@media (orientation:landscape) and (max-height:500px){
+    #spectrumPanel {
+        width: min(72vw,330px);
+        height: 72px;
+        padding: 4px 8px
+    }
+ #spectrum{height:39px}
+ .spectrumTop{height:10px}
+}
+button,select,.btn{background:#0009;color:#fff;border:1px solid #fff3;border-radius:10px;
+ padding:9px 14px;font:inherit;cursor:pointer}
+select{max-width:55vw;text-align:center}
+main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
+ padding:12px 0}
+#wheel{position:relative;flex:none}
+.st{position:absolute;border-radius:50%;padding:0;overflow:hidden;background:#141318;border:2px solid #fff2;
+ transform:translate(-50%,-50%);transition:transform .12s,box-shadow .12s;font-weight:700}
+.st img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.st.on{border:3px solid #fff;box-shadow:0 0 22px 6px #fff9;transform:translate(-50%,-50%) scale(1.22);z-index:1}
+.st:hover{transform:translate(-50%,-50%) scale(1.22);z-index:2}
+#center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:62%;text-align:center;
+ pointer-events:none;text-shadow:0 1px 6px #000}
+#center div{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+#name{font-size:clamp(18px,5vmin,30px);font-weight:700;line-height:1.25}
+#series{color:#fffa;font-size:14px;margin-top:4px}
+#song{font-size:clamp(14px,3.2vmin,20px);margin-top:18px}
+#artist{color:#fffa;font-size:clamp(12px,2.6vmin,16px);margin-top:4px}
+dialog{margin:auto;background:#1c1b21;color:#fff;border:1px solid #fff3;border-radius:14px;padding:18px;width:min(92vw,460px)}
+dialog::backdrop{background:#000a}
+dialog .btn,dialog button{display:block;width:100%;margin-top:10px;text-align:center}
+pre{background:#000a;padding:10px;border-radius:8px;margin-top:10px;font-size:13px;overflow:auto}
+#msg{margin-top:10px;color:#ffd27a;font-size:14px;white-space:pre-wrap}
+footer{display:flex;gap:10px;justify-content:center;padding:8px 10px calc(10px + env(safe-area-inset-bottom))}
+footer button{min-width:92px;padding:12px}
+button:disabled{opacity:.4;cursor:default}
+#tracks{max-height:60vh;overflow:auto;margin-top:6px}
+dialog #tracks button{text-align:left}
+#tracks button small{display:block;color:#fffa}
+dialog #tracks button.cur{border-color:#fff;background:#fff3}
+html{overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
+body{position:fixed;inset:0;height:auto;padding:0 env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+header{position:relative;z-index:3}
+main{min-width:0;overflow:hidden}
+/* スマホ横向き：ボタンを左右に置き、中央を広く使う */
+@media (orientation:landscape) and (max-height:500px){
+ body{flex-direction:row}
+ header,footer{flex:none;flex-direction:column;flex-wrap:nowrap;justify-content:center;align-items:stretch}
+ header{width:150px;padding:8px}
+ footer{width:128px;padding:8px}
+ header select{max-width:100%}
+ main{padding:4px 0}
+ #player{gap:6px;padding:4px;width:100%}
+ #stationIcon{width:min(34vh,150px);height:min(34vh,150px)}
+ .marquee{width:100%}
+}
+#dellist{max-height:45vh;overflow:auto;margin-top:6px}
+#dellist h4{margin-top:10px;font-size:13px;color:#fffa}
+#dellist label{display:flex;gap:10px;align-items:center;padding:10px 4px;border-bottom:1px solid #fff2}
+#dellist input{width:20px;height:20px;flex:none}
+dialog button:disabled{opacity:.4}
+/* 曲一覧：スクロールする場所を一覧だけにする */
+#listdlg[open]{display:flex;flex-direction:column;max-height:85vh;max-height:85dvh;overflow:hidden}
+#listdlg #tracks{position:relative;flex:1 1 auto;min-height:0;max-height:none}
+#listdlg>b,#listdlg>button{flex:none}
+#listtitle{outline:none}
+/* 下のボタン */
+footer button{min-width:0;flex:1;max-width:130px;padding:12px 4px;font-size:14px;white-space:nowrap}
+@media (orientation:landscape) and (max-height:500px){footer button{flex:none;max-width:none}}
+/* スリープタイマー */
+body input{-webkit-user-select:text;user-select:text}
+.timerow{display:flex;justify-content:center;gap:8px;margin-top:12px}
+.timecol{flex:1;text-align:center;font-size:13px}
+.timecol input{width:100%;margin-top:4px;padding:10px;font:inherit;font-size:22px;text-align:center;
+ background:#000a;color:#fff;border:1px solid #fff3;border-radius:10px}
+.drumbox{position:relative;margin-top:4px}
+.drumbox::after{content:"";position:absolute;left:0;right:0;top:80px;height:40px;pointer-events:none;
+ border-top:1px solid #fff8;border-bottom:1px solid #fff8;background:#fff1}
+.drum{height:200px;overflow-y:scroll;scroll-snap-type:y mandatory;padding:80px 0;scrollbar-width:none;
+ overscroll-behavior:contain;background:#0008;border-radius:10px}
+.drum::-webkit-scrollbar{display:none}
+.drum div{height:40px;line-height:40px;font-size:22px;scroll-snap-align:center}
+@media (orientation:landscape) and (max-height:500px){
+ #sleepdlg{padding:10px 16px;max-height:96vh}
+ #sleepdlg .timerow{margin-top:4px}
+ .drum{height:120px;padding:40px 0}
+ .drumbox::after{top:40px}
+ #sleepdlg button{display:inline-block;width:32%;margin-top:8px;padding:8px 2px;font-size:14px}
+}
+#bootrow{display:flex;align-items:center;gap:10px;margin-top:14px}
+#bootrow input{width:20px;height:20px}
+/* 起動アニメーション */
+#boot{position:fixed;inset:0;z-index:100;background:#40318d;color:#a5a0ff;overflow:hidden;cursor:pointer;
+ padding:calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) 18px calc(18px + env(safe-area-inset-left));
+ font:bold clamp(14px,4vmin,22px)/1.6 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap}
+#boot[hidden]{display:none}
+#boot i{display:inline-block;width:.65em;height:1.1em;background:currentColor;vertical-align:text-bottom;animation:blink .8s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+</style>
+</head>
+<body>
+<div id="boot"><span id="boottext"></span><i></i></div>
+<script>try{if(localStorage.getItem('my-radio-boot')==='off')document.getElementById('boot').hidden=true}catch{}</script>
+<div id="bg"></div>
+<header>
+ <button id="sprev" aria-label="前のシリーズ">◀</button>
+ <select id="sel" aria-label="シリーズ"></select>
+ <button id="snext" aria-label="次のシリーズ">▶</button>
+ <button id="menu" aria-label="読み込み">⚙</button>
+ <div id="volbox"><label for="volume">音量</label><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8"><span id="volvalue">80%</span></div>
+</header>
+<main>
+ <div id="wheel"><div id="center">
+  <div id="name"></div><div id="series"></div><div id="song"></div><div id="artist"></div>
+ </div></div>
+ <section id="player" aria-live="polite">
+  <img id="stationIcon" alt="局アイコン" draggable="false">
+  <div id="spectrumPanel" aria-label="音楽スペクトラムアナライザー">
+   <div class="spectrumTop"><span>FREQUENCY ANALYZER</span><span class="spectrumStereo">STEREO</span></div>
+   <canvas id="spectrum" width="640" height="120"></canvas>
+   <div class="spectrumScale"><span>LOW</span><span>MID</span><span>HIGH</span></div>
+  </div>
+  <div id="playerName"></div>
+  <div id="playerSeries"></div>
+  <div class="marquee">
+   <div class="marquee-inner">
+    <span id="playerSong"></span><span id="sep" hidden> - </span><span id="playerArtist"><span></span></span>
+   </div>
+  </div>
+  <div id="playerHint">再生中</div>
+ </section>
+</main>
+<footer>
+ <button id="play" disabled>▶ 再生</button>
+ <button id="stopbtn" disabled>■ 停止</button>
+ <button id="listbtn" disabled>≡ 曲一覧</button>
+ <button id="sleepbtn">⏾ タイマー</button>
+</footer>
+<dialog id="listdlg">
+ <b id="listtitle" tabindex="-1" autofocus></b>
+ <div id="tracks"></div>
+ <button id="listclose">閉じる</button>
+</dialog>
+<dialog id="dlg">
+ <b>音源の読み込み</b>
+ <pre>シリーズ名/
+  局名/
+    曲.mp3（1つでも複数でも可）
+    info.csv
+    icons/（任意）
+  logo/（共通ロゴ。企業名.png）</pre>
+ <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
+ <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
+ <button id="delopen">局を削除</button>
+ <label id="bootrow"><input id="bootopt" type="checkbox">起動アニメーション</label>
+ <p id="msg"></p>
+ <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
+ <button id="close">閉じる</button>
+</dialog>
+<dialog id="deldlg">
+ <b>削除する局を選んでください</b>
+ <div id="dellist"></div>
+ <button id="delall">すべて選択</button>
+ <button id="delok" disabled>削除</button>
+ <button id="delcancel">キャンセル</button>
+</dialog>
+<dialog id="sleepdlg">
+ <b>スリープタイマー</b>
+ <div class="timerow" id="timerow"></div>
+ <p id="sleepinfo" style="margin-top:10px;font-size:14px;color:#ffd27a"></p>
+ <button id="sleepset">開始</button>
+ <button id="sleepoff">タイマーを解除</button>
+ <button id="sleepclose">閉じる</button>
+</dialog>
+<audio id="au"></audio>
+<script>
+const $=id=>document.getElementById(id), au=$('au');
+
+/* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
+let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
+function setupSpectrum(){
+ if(analyser)return true;
+ const AC=window.AudioContext||window.webkitAudioContext;
+ if(!AC)return false;
+ try{
+  audioContext=new AC();
+  analyser=audioContext.createAnalyser();
+  analyser.fftSize=512;
+  analyser.smoothingTimeConstant=.78;
+  spectrumData=new Uint8Array(analyser.frequencyBinCount);
+  spectrumSource=audioContext.createMediaElementSource(au);
+  spectrumSource.connect(analyser);
+  outGain=audioContext.createGain();
+  outGain.gain.value=au.muted?0:1;
+  analyser.connect(outGain);
+  outGain.connect(audioContext.destination);
+  return true;
+ }catch(e){analyser=null;audioContext=null;spectrumSource=null;outGain=null;return false}
+}
+// 消音（位置を移動する間、飛びや巻き戻りの音を出さない）
+function setMute(m){au.muted=m;if(outGain)outGain.gain.value=m?0:1}
+function drawSpectrum() {
+    if (au.seeking) return;
+  const canvas = $('spectrum'), ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const w = canvas.width, h = canvas.height;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#080e08';
+  ctx.fillRect(0, 0, w, h);
+
+  // 背景グリッド
+  ctx.strokeStyle = '#45613b55';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  for (let y = 20; y < h; y += 20) {
+    ctx.moveTo(0, y);
+    ctx.lineTo(w, y);
+  }
+  ctx.stroke();
+
+  if (analyser && spectrumData) {
+    analyser.getByteFrequencyData(spectrumData);
+    const bars = 32, gap = 6, bw = (w - gap * (bars - 1)) / bars;
+    const bottom = h - 3, segH = 5, segGap = 2;
+    const maxSeg = h / (segH + segGap);
+
+    for (let i = 0; i < bars; i++) {
+      const a = Math.floor(Math.pow(i / bars, 2.15) * spectrumData.length);
+      const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.15) * spectrumData.length));
+      let v = 0;
+      for (let j = a; j < b; j++) v = Math.max(v, spectrumData[j]);
+      const height = Math.max(2, (v / 255) * (h - 9));
+      const x = i * (bw + gap);
+      const count = Math.floor(height / (segH + segGap));
+
+      for (let j = 0; j < count; j++) {
+        const y = bottom - (j + 1) * (segH + segGap);
+        const level = j / maxSeg;
+        ctx.fillStyle = level > 0.78 ? '#e2d95b' : level > 0.52 ? '#b6dc58' : '#69c94c';
+        ctx.fillRect(x, y, bw, segH);
+      }
+    }
+  }
+}
+function animateSpectrum(){
+ if(spectrumFrame)return;
+ const loop=()=>{
+  spectrumFrame=0;
+  if(au.paused||!playing){drawSpectrum();return}
+  drawSpectrum();spectrumFrame=requestAnimationFrame(loop);
+ };
+ spectrumFrame=requestAnimationFrame(loop);
+}
+function stopSpectrum(){
+ if(spectrumFrame){cancelAnimationFrame(spectrumFrame);spectrumFrame=0}
+ drawSpectrum();
+}
+au.addEventListener('playing',animateSpectrum);
+au.addEventListener('pause',stopSpectrum);
+const sorter=new Intl.Collator('ja',{numeric:true}).compare;
+const label=s=>s.replace(/^\d+_/,'');
+const AUDIO=/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i, IMAGE=/\.(png|jpe?g|webp|gif|svg)$/i, CSV=/\.csv$/i;
+const MIME={mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',
+ flac:'audio/flac',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',svg:'image/svg+xml'};
+let db, all=[], series='', last=null, playing=null, track=0, url, hover=null;
+
+/* ---- 保存 ---- */
+const tx=(mode,fn,store='st')=>new Promise((ok,ng)=>{const t=db.transaction(store,mode),r=fn(t.objectStore(store));
+ t.oncomplete=()=>ok(r&&r.result);t.onabort=t.onerror=()=>ng(t.error)});
+
+/* ---- CSV ---- */
+function decode(buf){
+ try{return new TextDecoder('utf-8',{fatal:true}).decode(buf)}
+ catch{return new TextDecoder('shift_jis').decode(buf)}
+}
+function parseCSV(text){
+ const rows=[];let row=[],v='',q=false;
+ const head=text.split('\n')[0], sep=head.includes('\t')&&!head.includes(',')?'\t':',';
+ for(let i=0;i<text.length;i++){
+  const c=text[i];
+  if(q){ if(c!=='"')v+=c; else if(text[i+1]==='"'){v+='"';i++} else q=false }
+  else if(c==='"'&&v==='')q=true;
+  else if(c===sep){row.push(v);v=''}
+  else if(c==='\n'){row.push(v);rows.push(row);row=[];v=''}
+  else if(c!=='\r')v+=c;
+ }
+ row.push(v);rows.push(row);
+ return rows.map(r=>r.map(x=>x.trim())).filter(r=>r.some(x=>x));
+}
+// 00:03:25 / 00:03:25.500（小数点以下はミリ秒）/ 3:25.5 など
+const seconds=s=>Math.round((s||'').normalize('NFKC').trim().split(':').reduce((a,b)=>a*60+(parseFloat(b)||0),0)*1000)/1000;
+const TOL=.1;   // 曲の切り替わり判定の許容（秒）
+const logoKey=s=>s.normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(IMAGE,'');
+let logos={};   // 共通ロゴ { key: {blob,url} }
+async function loadLogos(){
+ Object.values(logos).forEach(l=>URL.revokeObjectURL(l.url));
+ const list=await tx('readonly',st=>st.getAll(),'logo');
+ logos=Object.fromEntries(list.map(l=>[l.key,{blob:l.blob,url:URL.createObjectURL(l.blob)}]));
+}
+
+// ファイル名の表記ゆれ（全角半角・大文字小文字・空白・拡張子の有無）を吸収する
+const fileKey=s=>s.split(/[\\/]/).pop().normalize('NFKC').toLowerCase().replace(/\s/g,'').replace(AUDIO,'');
+
+// 画像名の時間をミリ秒にする（00-03-25 / 00-03-25.500 / 000325 など。時間名でなければ null）
+function imageTime(name){
+ const b=name.replace(/\.[^.]+$/,'').normalize('NFKC').trim();
+ const m=b.match(/^(\d{1,2})[-_.:](\d{2})[-_.:](\d{2})(?:[-_.](\d{1,3}))?$/)||b.match(/^(\d{2})(\d{2})(\d{2})(?:[-_.](\d{1,3}))?$/);
+ return m?(m[1]*3600+m[2]*60+ +m[3])*1000+Math.round(+('0.'+(m[4]||'0'))*1000):null;
+}
+
+/* ---- 読み込み ---- */
+const duration=blob=>new Promise((ok,ng)=>{
+ const a=new Audio(),u=URL.createObjectURL(blob);
+ const done=(f,v)=>{clearTimeout(t);URL.revokeObjectURL(u);f(v)};
+ const t=setTimeout(()=>done(ng),15000);
+ a.preload='metadata';
+ a.onloadedmetadata=()=>a.duration>0&&isFinite(a.duration)?done(ok,a.duration):done(ng);
+ a.onerror=()=>done(ng);
+ a.src=u;
+});
+// entries: [{path, get:()=>Promise<Blob>}]
+async function importEntries(entries){
+ const groups=new Map(), failed=[], warns=[], logoFiles=[];
+ for(const e of entries){
+  const p=e.path.normalize('NFC').split('/').filter(x=>x);
+  const file=p[p.length-1];
+  if(p.includes('__MACOSX')||file.startsWith('.'))continue;
+  if(p.length>1&&p[p.length-2].toLowerCase()==='logo'){   // 共通ロゴ（シリーズフォルダと同じ階層の logo フォルダ）
+   if(IMAGE.test(file))logoFiles.push({file,get:e.get});
+   continue;
+  }
+  const inIcons=p.length>1&&p[p.length-2].toLowerCase()==='icons';
+  if(inIcons)p.splice(-2,1);                       // icons は局名フォルダの一部として扱う
+  if(p.length<3||(inIcons&&!IMAGE.test(file)))continue;
+  if(!(AUDIO.test(file)||IMAGE.test(file)||CSV.test(file)))continue;
+  const [se,name]=p.slice(-3,-1), key=se+'/'+name;
+  if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
+  groups.get(key).files.push({file,get:e.get,inIcons});
+ }
+ if(logoFiles.length){
+  $('msg').textContent='ロゴを読み込み中…';
+  const recs=[];
+  for(const f of logoFiles){
+   const ext=f.file.split('.').pop().toLowerCase();
+   recs.push({key:logoKey(f.file),name:f.file.replace(/\.[^.]+$/,''),blob:new Blob([await(await f.get()).arrayBuffer()],{type:MIME[ext]||''})});
+  }
+  await tx('readwrite',st=>{recs.forEach(r=>st.put(r))},'logo');
+  await loadLogos();
+ }
+ let count=0, keep=false;
+ const dup=[...groups.keys()].filter(k=>all.some(s=>s.key===k));
+ if(dup.length)keep=!confirm('次の局は登録済みです。上書きしますか？\n（キャンセル: 今の局を残し、新しい局だけ追加）\n\n'+dup.join('\n'));
+ for(const g of groups.values()){
+  if(keep&&dup.includes(g.key))continue;
+  $('msg').textContent='読み込み中: '+g.key;
+  g.files.sort((a,b)=>sorter(a.file,b.file));
+  const typed=async f=>new Blob([await(await f.get()).arrayBuffer()],{type:MIME[f.file.split('.').pop().toLowerCase()]||''});
+  let rows=[];
+  const csv=g.files.find(f=>f.file.toLowerCase()==='info.csv')||g.files.find(f=>CSV.test(f.file));
+  if(csv)rows=parseCSV(decode(await(await csv.get()).arrayBuffer()));
+  if(rows[0]&&/^(file|ファイル)/i.test(rows[0][0]))rows.shift();   // 列: ファイル名,開始時間,曲名,アーティスト,ロゴ(任意)
+  const marks=rows.map(r=>({file:r[0]||'',start:seconds(r[1]),title:r[2]||'',artist:r[3]||'',logo:r[4]||''}));
+  const tracks=[];
+  const audios=g.files.filter(f=>AUDIO.test(f.file));
+  for(const f of audios){
+   try{
+    const blob=await typed(f);
+    let m=marks.filter(x=>fileKey(x.file)===fileKey(f.file));
+    if(!m.length&&audios.length===1)m=marks.slice();   // 曲ファイルが1つなら全行をその曲に対応させる
+    m.sort((a,b)=>a.start-b.start);
+    if(!m.some(x=>x.title||x.artist))warns.push(g.key+'/'+f.file+(csv?'：CSVに対応する行がありません':'：CSVがありません'));
+    const order=marks.findIndex(x=>m.includes(x));
+    tracks.push({file:f.file,blob,dur:await duration(blob),marks:m,order:order<0?1e9:order});
+   }catch{failed.push(g.key+'/'+f.file)}
+  }
+  if(!tracks.length)continue;
+  tracks.sort((a,b)=>a.order-b.order);
+  // 局ロゴ: icons/icon.* → 局フォルダの icon.* → 時間名ではない画像
+  const imgs=g.files.filter(f=>IMAGE.test(f.file)).sort((a,b)=>b.inIcons-a.inIcons);
+  const img=imgs.find(f=>/^icon\./i.test(f.file))||imgs.find(f=>imageTime(f.file)===null);
+  // 時間名の画像（CMなど）
+  const cms={}, starts=new Set(tracks.flatMap(t=>t.marks.map(m=>Math.round(m.start*1000))));
+  for(const n of new Set(tracks.flatMap(t=>t.marks.map(m=>m.logo)).filter(Boolean)))
+   if(!logos[logoKey(n)])warns.push(g.key+'：ロゴ「'+n+'」が logo フォルダにありません');
+  for(const f of imgs){
+   const t=imageTime(f.file);if(t===null||f===img)continue;
+   if(!starts.has(t)){warns.push(g.key+'/'+f.file+'：この開始時間の行がCSVにありません');continue}
+   if(!cms[t])cms[t]=await typed(f);
+  }
+  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks,v:2};
+  if(!count)stop();
+  await tx('readwrite',s=>{s.put(record)});
+  count++;
+ }
+ if(count||logoFiles.length)await load();
+ $('msg').textContent=count+'局を読み込みました。'+(keep?'（登録済みの'+dup.length+'局はそのままです）':'')
+  +(logoFiles.length?'ロゴ'+logoFiles.length+'件を登録しました。':'')
+  +(count||keep||logoFiles.length?'':'\n「シリーズ名/局名/曲ファイル」の形になっているか確認してください。')
+  +(warns.length?'\n確認が必要なファイル:\n'+warns.join('\n'):'')
+  +(failed.length?'\n再生できないファイル:\n'+failed.join('\n'):'');
+}
+// zip展開（無圧縮・deflate）
+async function unzip(file){
+ const tail=new DataView(await file.slice(Math.max(0,file.size-65557)).arrayBuffer());
+ let e=tail.byteLength-22;
+ while(e>=0&&tail.getUint32(e,true)!==0x06054b50)e--;
+ if(e<0)throw new Error('zipとして読めません');
+ const n=tail.getUint16(e+10,true), size=tail.getUint32(e+12,true), off=tail.getUint32(e+16,true);
+ if(n===0xffff||off===0xffffffff)throw new Error('4GB以上のzipは未対応です。シリーズごとに分けてください');
+ const buf=await file.slice(off,off+size).arrayBuffer(), d=new DataView(buf), out=[];
+ for(let p=0,i=0;i<n;i++){
+  const method=d.getUint16(p+10,true), csize=d.getUint32(p+20,true), nl=d.getUint16(p+28,true),
+   xl=d.getUint16(p+30,true), cl=d.getUint16(p+32,true), local=d.getUint32(p+42,true);
+  const path=decode(new Uint8Array(buf,p+46,nl));
+  p+=46+nl+xl+cl;
+  out.push({path,get:async()=>{
+   const h=new DataView(await file.slice(local,local+30).arrayBuffer());
+   const start=local+30+h.getUint16(26,true)+h.getUint16(28,true);
+   const data=file.slice(start,start+csize);
+   if(method===0)return data;
+   if(method!==8)throw new Error('未対応の圧縮形式');
+   return new Response(data.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();
+  }});
+ }
+ return out;
+}
+const run=async fn=>{try{await fn()}catch(e){$('msg').textContent='失敗しました: '+(e&&e.message||e)}};
+$('dir').onchange=e=>{const files=[...e.target.files];run(()=>importEntries(files.map(f=>({path:f.webkitRelativePath,get:async()=>f})))).then(()=>e.target.value='')};
+$('zip').onchange=e=>{const files=[...e.target.files];run(async()=>{
+ let entries=[];
+ for(const f of files)entries=entries.concat(await unzip(f));
+ await importEntries(entries);
+}).then(()=>e.target.value='')};
+const checks=()=>[...$('dellist').querySelectorAll('input')];
+function delState(){
+ const n=checks().filter(c=>c.checked).length;
+ $('delok').disabled=!n;$('delok').textContent=n?n+'局を削除':'削除';
+}
+$('delopen').onclick=()=>{
+ let group=null;const rows=[];
+ for(const st of all){
+  if(st.series!==group){group=st.series;const h=document.createElement('h4');h.textContent=label(group);rows.push(h)}
+  const l=document.createElement('label'),c=document.createElement('input');
+  c.type='checkbox';c.value=st.key;c.onchange=delState;l.append(c,label(st.name));rows.push(l);
+ }
+ $('dellist').replaceChildren(...rows);delState();$('deldlg').showModal();
+};
+$('delall').onclick=()=>{checks().forEach(c=>c.checked=true);delState()};
+$('delcancel').onclick=()=>$('deldlg').close();
+$('delok').onclick=()=>run(async()=>{
+ const keys=checks().filter(c=>c.checked).map(c=>c.value);
+ if(!confirm(keys.length+'局を削除しますか？（元のファイルは消えません）'))return;
+ if(playing&&keys.includes(playing.key))stop();
+ await tx('readwrite',st=>{keys.forEach(k=>st.delete(k))});
+ $('deldlg').close();
+ const cur=playing&&playing.key;
+ await load();
+ if(cur){playing=all.find(x=>x.key===cur)||null;mark();info();controls()}
+ $('msg').textContent=keys.length+'局を削除しました。';
+});
+
+/* ---- 画面 ---- */
+async function load(){
+ all.forEach(s=>[s.icon&&s.iconURL,...Object.values(s.cmURLs||{})].forEach(u=>u&&URL.revokeObjectURL(u)));
+ await loadLogos();
+ all=await tx('readonly',s=>s.getAll());
+ all.forEach(s=>{
+  if(!s.v&&s.cms)s.cms=Object.fromEntries(Object.entries(s.cms).map(([k,b])=>[k*1000,b]));   // 旧形式（秒）→ミリ秒
+  const shared=logos[logoKey(s.name)];                 // 局アイコンが無ければ logo/局名 を使う
+  if(!s.icon&&shared)s.iconShared=shared.blob;
+  s.iconURL=s.icon?URL.createObjectURL(s.icon):shared?shared.url:'';
+  s.cmURLs=Object.fromEntries(Object.entries(s.cms||{}).map(([t,b])=>[t,URL.createObjectURL(b)]));
+ });
+ all.sort((a,b)=>sorter(a.series,b.series)||sorter(a.name,b.name));
+ const list=[...new Set(all.map(s=>s.series))];
+ if(!list.includes(series))series=list[0]||'';
+ $('sel').replaceChildren(...list.map(s=>new Option(label(s),s)));
+ $('sel').value=series;
+ last=last&&all.find(s=>s.key===last.key)||null;
+ draw();controls();
+}
+const shown=()=>all.filter(s=>s.series===series);
+function draw(){
+ const w=$('wheel'), box=w.parentElement;
+  const pad=getComputedStyle(box);
+ const D=Math.max(180,Math.min(box.clientWidth-8,box.clientHeight-parseFloat(pad.paddingTop)-parseFloat(pad.paddingBottom)-8,760));
+ w.style.width=w.style.height=D+'px';
+ w.querySelectorAll('.st').forEach(x=>x.remove());
+ const list=[null,...shown()], n=list.length;   // null = 電源
+ let size=Math.min(64,D*.14);
+ size=Math.min(size,Math.PI*(D-size*1.4)/n*.92);
+ const R=D/2-size*.7;
+ list.forEach((s,i)=>{
+  const b=document.createElement('button'), a=i/n*2*Math.PI-Math.PI/2;
+  b.className='st';
+  b.style.cssText=`left:${D/2+R*Math.cos(a)}px;top:${D/2+R*Math.sin(a)}px;width:${size}px;height:${size}px;font-size:${size*.32}px`;
+  b.dataset.key=s?s.key:'';
+  b.setAttribute('aria-label',s?s.name:'停止');
+  if(s&&s.iconURL){const img=new Image();img.src=s.iconURL;img.alt='';img.onerror=()=>img.replaceWith(label(s.name).slice(0,3));b.append(img)}
+  else b.textContent=s?label(s.name).slice(0,3):'⏻';
+  b.onclick=()=>{
+   if(!s){save(true);stop()}
+   else if(playing&&s.key===playing.key){hover=null;document.body.classList.remove('show-wheel');info()}
+   else tune(s);
+  };
+  b.onpointerenter=e=>{if(e.pointerType==='mouse'){hover=s||{name:'停止'};info()}};
+  b.onpointerleave=()=>{hover=null;info()};
+  w.append(b);
+ });
+ mark();info();
+}
+function mark(){
+ document.querySelectorAll('.st').forEach(b=>b.classList.toggle('on',b.dataset.key===(playing?playing.key:'')));
+}
+function nowTrack(){
+ const t=playing.tracks[track];
+ let m=t.marks[0];
+ for(const x of t.marks)if(x.start<=position()+TOL)m=x;
+ const ms=Math.round((m?m.start:0)*1000), L=m&&m.logo&&logos[logoKey(m.logo)];
+ // 優先順位: CSVのロゴ列 → 時間名の画像 → 局のアイコン
+ return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||'',
+  image:L?L.url:playing.cmURLs[ms]||playing.iconURL,
+  blob:L?L.blob:(playing.cms||{})[ms]||playing.icon||playing.iconShared};
+}
+let meta='', shownIcon=null, shownPicture=null;
+function info(){
+ const s=hover||playing, live=playing&&(!hover||hover===playing);
+ const t=live?nowTrack():{title:'',artist:''};
+ const text=(id,v)=>{if($(id).textContent!==v)$(id).textContent=v};
+ text('name',s?label(s.name):all.length?'局を選んでください':'⚙から音源を読み込み');
+ text('series',label(s&&s.series||series));
+ text('song',t.title);text('artist',t.artist);
+ document.body.classList.toggle('playing',!!playing);
+ $('bg').style.filter='blur(40px) brightness(.4)';
+ const icon=playing&&playing.iconURL||'', picture=playing?nowTrack().image:'';
+ if(icon!==shownIcon){
+  shownIcon=icon;
+  $('bg').style.backgroundImage=icon?`url("${icon}")`:'';
+ }
+ if(picture!==shownPicture){
+  shownPicture=picture;
+  if(picture)$('stationIcon').src=picture;else $('stationIcon').removeAttribute('src');
+  $('stationIcon').style.visibility=picture?'visible':'hidden';
+  $('stationIcon').classList.toggle('cm',picture!==icon);   // CM画像は切り抜かずに全体を表示
+ }
+ text('playerName',playing?label(playing.name):'');
+ text('playerSeries',playing?label(playing.series):'');
+ text('playerSong',playing?t.title:'');
+ $('sep').hidden=!(playing&&t.artist);
+ const artistLine=$('playerArtist').firstElementChild;
+ if(artistLine.textContent!==(playing?t.artist:''))artistLine.textContent=playing?t.artist:'';
+ $('playerHint').textContent=playing?'再生中':'';
+ if(playing&&'mediaSession' in navigator){
+  const now=nowTrack(), k=playing.key+now.title+now.artist+now.image;
+  if(k!==meta){meta=k;navigator.mediaSession.metadata=new MediaMetadata({title:now.title,artist:now.artist,
+   album:label(playing.name),artwork:now.image?[{src:now.image,type:now.blob.type}]:[]})}
+ }
+}
+
+/* ---- 続きから再生するための記憶 ---- */
+const SAVE='my-radio-last', POS='my-radio-pos';   // POS: 局ごとの再生位置
+const positions=()=>{try{return JSON.parse(localStorage.getItem(POS))||{}}catch{return {}}};
+let pending=null, savedAt=0;              // pending: まだ反映していない再生位置
+const position=()=>pending??au.currentTime;
+// iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
+let tries=0, sent=false;
+function seekTo(t){jumping=null;clearInterval(jumpPoll);clearTimeout(jumpTimer);pending=t;tries=0;sent=false;setMute(true)}
+function seekDone(){pending=null;endJump()}
+let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
+// 曲の移動時の調整値（秒）。PRE: 移動先の何秒手前から再生するか / AFTER: 移動先で何秒進んだら消音を解除するか
+// 古い音が戻ってきたら PRE=.3, AFTER=0 に、曲の頭が欠けるなら AFTER を小さくします
+const PRE=0, AFTER=.05;
+function jumpTo(t){
+ pending=null;
+ setMute(true);
+ watchJump(t);
+ au.pause();                          // 出力に残っている古い音を捨てる
+ au.currentTime=Math.max(0,t-PRE);
+ au.play().catch(()=>{});
+}
+// 目的の位置に再生が達した瞬間に消音を解除する（細かく確認する）
+function watchJump(t){
+ clearInterval(jumpPoll);clearTimeout(jumpTimer);
+ jumping={t,seeked:false};
+ jumpPoll=setInterval(()=>{
+  if(jumping&&jumping.seeked&&!au.paused&&au.currentTime>=jumping.t+AFTER-.01&&au.currentTime<jumping.t+10)seekDone();
+ },15);
+ jumpTimer=setTimeout(seekDone,4000);  // 保険
+}
+function endJump(){jumping=null;clearInterval(jumpPoll);clearTimeout(jumpTimer);setMute(false)}
+au.addEventListener('seeked',()=>{if(jumping)jumping.seeked=true});
+function applySeek(){
+ if(pending===null||au.paused||au.seeking||au.readyState<3)return;
+ const t=Math.max(0,Math.min(pending,au.duration-1||pending));
+ if(!sent&&au.currentTime<.2)return;                    // まだ実際には流れていない
+  if (!sent) {
+  if (++tries > 10) { seekDone(); return }
+  sent = true;sentAt = Date.now();
+  watchJump(t);
+  au.currentTime = Math.max(0, t - PRE);
+} else if (Date.now() - sentAt > 4000) {
+  seekDone();   // 保険: 4秒たっても進まなければ消音を解除
+}
+}
+['playing','timeupdate','seeked'].forEach(n=>au.addEventListener(n,applySeek));
+function save(stopped=false){
+ if(!playing)return;
+ savedAt=Date.now();
+ const file=playing.tracks[track].file, time=position();
+ try{
+  localStorage.setItem(SAVE,JSON.stringify({key:playing.key,file,time,stopped}));
+  localStorage.setItem(POS,JSON.stringify({...positions(),[playing.key]:{file,time}}));
+ }catch{}
+}
+function restore(){
+ let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
+ const s=v&&all.find(x=>x.key===v.key);if(!s)return;
+ series=s.series;$('sel').value=series;last=s;
+ if(v.stopped){draw();controls();return}
+ // モバイル版も保存した曲・再生位置を復元する。
+ // iOSは起動直後の自動再生を拒否する場合があるため、その場合は再生ボタンで再開する。
+ playing=s;draw();
+ const savedTrack=Math.max(0,s.tracks.findIndex(t=>t.file===v.file));
+ const savedTime=Number.isFinite(Number(v.time))?Math.max(0,Number(v.time)):0;
+ start(savedTrack,savedTime);
+ controls();
+}
+addEventListener('pagehide',()=>save());
+document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
+au.addEventListener('pause',()=>save());
+
+/* ---- 再生（時計に合わせた位置から流れる） ---- */
+function start(i,pos){
+ setupSpectrum();
+ if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});
+ track=i;
+ if(url)URL.revokeObjectURL(url);
+ url=URL.createObjectURL(playing.tracks[i].blob);
+  au.src=url;
+ if(pos>1)seekTo(pos);else seekDone();
+ au.play().catch(e=>{
+  if(e.name==='NotAllowedError'){
+   $('playerHint').textContent='続きから再生できます。再生ボタンを押してください';
+  }else if(e.name!=='AbortError'){
+   $('playerHint').textContent='再生できません。⚙から読み込み直してください';
+  }
+ });
+ info();save();
+}
+function tune(s){
+ save();                                   // 切り替える前の局の位置を記憶
+ playing=last=s;hover=null;document.body.classList.remove('show-wheel');
+ // 聞いたことがある局は続きから。初めての局は時計に合わせた位置から
+ const v=positions()[s.key], saved=v?s.tracks.findIndex(t=>t.file===v.file):-1;
+ if(saved>=0){start(saved,Number(v.time)||0);mark();controls();return}
+ const total=s.tracks.reduce((a,t)=>a+t.dur,0);
+ let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
+ let pos=(Date.now()/1000+seed)%total,i=0;
+ while(pos>=s.tracks[i].dur&&i<s.tracks.length-1)pos-=s.tracks[i++].dur;
+ start(i,pos);mark();controls();
+}
+function stop(){
+ playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
+ $('bg').style.filter='blur(40px) brightness(.4)';
+ if('mediaSession' in navigator)navigator.mediaSession.metadata=null;
+ mark();info();controls();
+}
+au.onended=()=>{if(playing)start((track+1)%playing.tracks.length,0)};
+au.ontimeupdate=()=>{if(playing){info();markTrack();if(Date.now()-savedAt>2000)save()}};
+
+/* ---- 再生・停止 ---- */
+function controls(){
+ const on=!!playing&&!au.paused;
+ $('play').textContent=on?'⏸ 一時停止':'▶ 再生';
+ $('play').disabled=!(playing||last);
+ $('stopbtn').disabled=!playing;
+ $('listbtn').disabled=!(playing||last);
+ $('playerHint').textContent=playing?(on?'再生中':'一時停止中'):'';
+ if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?(on?'playing':'paused'):'none';
+}
+const resume=()=>{setupSpectrum();if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
+const toggle=()=>playing&&!au.paused?au.pause():resume();
+au.onplay=au.onpause=controls;
+$('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
+
+const mobile=/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+
+/* ---- スリープタイマー ---- */
+const UNITS=[['時間',23],['分',59],['秒',59]];
+let sleepAt=0, chosen=[0,30,0];
+const pad2=n=>String(n).padStart(2,'0');
+for(const [name,max] of UNITS){
+ const col=document.createElement('div');col.className='timecol';col.textContent=name;
+ if(mobile){                                   // スマホ：回して選ぶ
+  const box=document.createElement('div'),d=document.createElement('div');box.className='drumbox';d.className='drum';
+  for(let i=0;i<=max;i++){const x=document.createElement('div');x.textContent=pad2(i);x.onclick=()=>d.scrollTo({top:i*40,behavior:'smooth'});d.append(x)}
+  box.append(d);col.append(box);
+ }else{                                        // PC：キーボード入力
+  const n=document.createElement('input');n.type='number';n.min=0;n.max=max;n.inputMode='numeric';n.setAttribute('aria-label',name);
+  n.onfocus=()=>n.select();col.append(n);
+ }
+ $('timerow').append(col);
+}
+const fields=()=>[...$('timerow').querySelectorAll(mobile?'.drum':'input')];
+const readTime=()=>fields().map((f,i)=>Math.max(0,Math.min(UNITS[i][1],mobile?Math.round(f.scrollTop/40):Math.floor(+f.value||0))));
+function showSleep(){
+ const left=sleepAt?Math.max(0,Math.ceil((sleepAt-Date.now())/1000)):0;
+ const t=(left>=3600?Math.floor(left/3600)+':':'')+pad2(Math.floor(left/60)%60)+':'+pad2(left%60);
+ $('sleepbtn').textContent=sleepAt?'⏾ '+t:'⏾ タイマー';
+ $('sleepinfo').textContent=sleepAt?'残り '+t:'';
+ $('sleepoff').disabled=!sleepAt;
+}
+function checkSleep(){
+ if(sleepAt&&Date.now()>=sleepAt){sleepAt=0;au.pause();save()}
+ showSleep();
+}
+setInterval(checkSleep,1000);
+au.addEventListener('timeupdate',checkSleep);     // 画面ロック中も再生に合わせて確認
+$('sleepbtn').onclick=()=>{
+ $('sleepdlg').showModal();showSleep();
+ fields().forEach((f,i)=>mobile?f.scrollTop=chosen[i]*40:f.value=chosen[i]);
+};
+$('sleepset').onclick=()=>{
+ const v=readTime(), sec=v[0]*3600+v[1]*60+v[2];
+ if(!sec){$('sleepinfo').textContent='時間を設定してください';return}
+ chosen=v;sleepAt=Date.now()+sec*1000;showSleep();$('sleepdlg').close();
+};
+$('sleepoff').onclick=()=>{sleepAt=0;showSleep()};
+$('sleepclose').onclick=()=>$('sleepdlg').close();
+
+/* ---- 起動アニメーション ---- */
+function boot() {
+  return new Promise(done => {
+    if ($('boot').hidden) return done();
+    let timer, finished = false;
+    const end = () => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      removeEventListener('keydown', key, true);
+      $('boot').style.transition = 'opacity 0.35s ease';
+      $('boot').style.opacity = '0';
+      setTimeout(() => {
+        $('boot').hidden = true;
+        $('boot').style.opacity = '1';
+        done();
+      }, 350);
+    };
+    const key = e => { e.preventDefault(); e.stopPropagation(); end(); };
+    addEventListener('keydown', key, true);
+    $('boot').onclick = end;
+
+    let pct = 0;
+    const tick = () => {
+      if (pct > 100) return end();
+      const bars = Math.floor(pct / 5); // 20段階のバー
+      const barStr = '█'.repeat(bars) + '░'.repeat(20 - bars);
+      $('boottext').textContent = `MY RADIO\n\n${barStr}  ${pct}%\n\nLOADING AUDIO STREAM...`;
+      
+      // 進み方に緩急をつけてリアルな読み込み感を出す
+      const step = Math.floor(Math.random() * 12) + 4;
+      pct = pct < 100 && pct + step > 100 ? 100 : pct + step;
+      timer = setTimeout(tick, pct === 100 ? 400 : 80);
+    };
+    tick();
+  });
+}
+
+    /* ---- 起動アニメーション設定の反映と保存 ---- */
+    const bootOpt = $('bootopt');
+    bootOpt.checked = localStorage.getItem('my-radio-boot') !== 'off';
+    bootOpt.onchange = () => {
+        try {
+            localStorage.setItem('my-radio-boot', bootOpt.checked ? 'on' : 'off');
+        } catch {}
+    };
+
+
+/* ---- 曲一覧 ---- */
+const entriesOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
+ {i,start:m.start,title:m.title||t.file.replace(/\.[^.]+$/,''),artist:m.artist||''})));
+let listed=[];
+function scrollToCurrent(){
+ const box=$('tracks'), cur=box.querySelector('.cur');
+ if($('listdlg').open&&cur)box.scrollTop=cur.offsetTop-(box.clientHeight-cur.offsetHeight)/2;
+}
+function markTrack(){
+ if(!$('listdlg').open||!playing)return;
+ let cur=-1;
+ listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=position()+TOL))cur=n});
+ [...$('tracks').children].forEach((b,n)=>b.classList.toggle('cur',n===cur));
+}
+$('listbtn').onclick=()=>{
+ const s=playing||last;if(!s)return;
+ listed=entriesOf(s);
+ $('listtitle').textContent=label(s.name)+' の曲一覧';
+ $('tracks').replaceChildren(...listed.map(e=>{
+  const b=document.createElement('button'),a=document.createElement('small');
+  a.textContent=e.artist;b.append(e.title,a);
+  b.onclick = () => {
+  $('listdlg').close();
+  if (playing === s && track === e.i && au.readyState) {
+    // すでに読み込み済みなら、そのまま直接移動する
+    jumpTo(e.start + 0.02);
+    info();
+  } else {
+    playing = last = s;
+    hover = null;
+    start(e.i, e.start + 0.02);
+    mark();
+    controls();
+  }
+};
+  return b;
+ }));
+ $('listdlg').showModal();markTrack();
+ scrollToCurrent();requestAnimationFrame(()=>requestAnimationFrame(scrollToCurrent));setTimeout(scrollToCurrent,350);
+};
+$('listclose').onclick=()=>$('listdlg').close();
+
+function step(d){
+ const l=shown();if(!l.length)return;
+ const i=l.findIndex(s=>playing&&s.key===playing.key);
+ tune(l[i<0?0:(i+d+l.length)%l.length]);
+}
+function turn(d){
+ const l=[...$('sel').options].map(o=>o.value);if(!l.length)return;
+ series=l[(l.indexOf(series)+d+l.length)%l.length];$('sel').value=series;draw();
+}
+if('mediaSession' in navigator){
+ const h=(k,f)=>navigator.mediaSession.setActionHandler(k,f);
+ h('play',resume);h('pause',()=>au.pause());h('stop',()=>{save(true);stop()});
+ h('previoustrack',()=>step(-1));h('nexttrack',()=>step(1));
+}
+if(navigator.audioSession)navigator.audioSession.type='playback';
+$('sel').onchange=e=>{series=e.target.value;draw();e.target.blur()};
+const savedVolume=localStorage.getItem('my-radio-volume');
+au.volume=savedVolume===null?0.8:Math.max(0,Math.min(1,Number(savedVolume)));
+$('volume').value=au.volume;
+if(mobile){$('volbox').hidden=true;au.volume=1}
+$('volvalue').textContent=Math.round(au.volume*100)+'%';
+$('volume').oninput=e=>{
+ au.volume=Number(e.target.value);
+ $('volvalue').textContent=Math.round(au.volume*100)+'%';
+ localStorage.setItem('my-radio-volume',String(au.volume));
+};
+$('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
+const hms=t=>new Date(t*1000).toISOString().slice(11,19);
+$('menu').onclick=()=>{
+ let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
+ $('ver').textContent='ver. 22 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('dlg').showModal();
+};$('close').onclick=()=>$('dlg').close();
+addEventListener('keydown',e=>{
+ if($('dlg').open||$('listdlg').open||$('deldlg').open||$('sleepdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
+ if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle();return}
+ if((e.key==='q'||e.key==='Q')&&playing){
+  e.preventDefault();document.body.classList.add('show-wheel');return;
+ }
+ const f={ArrowRight:()=>step(1),ArrowLeft:()=>step(-1),ArrowUp:()=>turn(-1),ArrowDown:()=>turn(1),
+  Escape:()=>{save(true);stop()}}[e.key];
+ if(f){e.preventDefault();f()}
+});
+
+// スマホ・タブレット：画面を長押しすると選局画面を表示
+let holdTimer=null, holdTriggered=false;
+const clearHold=()=>{if(holdTimer!==null){clearTimeout(holdTimer);holdTimer=null}};
+$('player').addEventListener('pointerdown',e=>{
+ if(!playing||e.pointerType==='mouse')return;
+ holdTriggered=false;
+ clearHold();
+ holdTimer=setTimeout(()=>{
+  holdTriggered=true;
+  document.body.classList.add('show-wheel');
+ },550);
+});
+['pointerup','pointercancel','pointerleave'].forEach(type=>
+ $('player').addEventListener(type,clearHold)
+);
+$('player').addEventListener('contextmenu',e=>e.preventDefault());
+// 回転直後はサイズが確定していないことがあるので、表示領域の変化を監視して描き直す
+new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
+addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
+['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>{if(e.target.tagName!=='INPUT')e.preventDefault()}));
+(async()=>{
+ const open=indexedDB.open('my-radio-2',2);
+ open.onupgradeneeded=()=>{const d=open.result;
+  if(!d.objectStoreNames.contains('st'))d.createObjectStore('st',{keyPath:'key'});
+  if(!d.objectStoreNames.contains('logo'))d.createObjectStore('logo',{keyPath:'key'})};
+ db=await new Promise((ok,ng)=>{open.onsuccess=()=>ok(open.result);open.onerror=()=>ng(open.error)});
+ navigator.storage?.persist?.();
+ await load();
+ restore();
+ boot().then(()=>{if(!all.length)$('dlg').showModal()});
+ if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
+})();
+</script>
+</body>
+</html>
