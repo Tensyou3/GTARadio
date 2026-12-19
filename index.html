@@ -239,7 +239,7 @@ body input{-webkit-user-select:text;user-select:text}
 const $=id=>document.getElementById(id), au=$('au');
 
 /* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
-let audioContext=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
+let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
 function setupSpectrum(){
  if(analyser)return true;
  const AC=window.AudioContext||window.webkitAudioContext;
@@ -252,10 +252,15 @@ function setupSpectrum(){
   spectrumData=new Uint8Array(analyser.frequencyBinCount);
   spectrumSource=audioContext.createMediaElementSource(au);
   spectrumSource.connect(analyser);
-  analyser.connect(audioContext.destination);
+  outGain=audioContext.createGain();
+  outGain.gain.value=au.muted?0:1;
+  analyser.connect(outGain);
+  outGain.connect(audioContext.destination);
   return true;
- }catch(e){analyser=null;audioContext=null;spectrumSource=null;return false}
+ }catch(e){analyser=null;audioContext=null;spectrumSource=null;outGain=null;return false}
 }
+// 消音（位置を移動する間、飛びや巻き戻りの音を出さない）
+function setMute(m){au.muted=m;if(outGain)outGain.gain.value=m?0:1}
 function drawSpectrum() {
     if (au.seeking) return;
   const canvas = $('spectrum'), ctx = canvas.getContext('2d');
@@ -621,8 +626,9 @@ let pending=null, savedAt=0;              // pending: まだ反映していな�
 const position=()=>pending??au.currentTime;
 // iPhoneは再生前の位置指定を無視するため、音が流れ始めてから移動する（移動するまで消音）
 let tries=0, sent=false;
-function seekTo(t){pending=t;tries=0;sent=false;au.muted=true}
-function seekDone(){pending=null;au.muted=false}
+function seekTo(t){pending=t;tries=0;sent=false;setMute(true)}
+function seekDone(){pending=null;setMute(false)}
+let jumpTimer=0;
 function applySeek(){
  if(pending===null||au.paused||au.seeking||au.readyState<3)return;
  const t=Math.max(0,Math.min(pending,au.duration-1||pending));
@@ -837,7 +843,13 @@ $('listbtn').onclick=()=>{
   if (playing === s && track === e.i && au.readyState) {
     // すでに読み込み済みなら、そのまま直接移動する
     seekDone(); // 念のため保留中のシークを解除
-    au.currentTime = e.start + 0.02;
+    clearTimeout(jumpTimer);
+    setMute(true);
+    const target = e.start + 0.02;
+    const unmute = () => { clearTimeout(jumpTimer); jumpTimer = setTimeout(() => { if (pending === null) setMute(false) }, 150) };
+    au.addEventListener('seeked', unmute, { once: true });
+    jumpTimer = setTimeout(() => { if (pending === null) setMute(false) }, 3000);   // 念のための保険
+    au.currentTime = target;
     au.play().catch(() => {});
     info();
   } else {
@@ -885,7 +897,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 18 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 19 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
