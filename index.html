@@ -80,7 +80,10 @@ main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
  transform:translate(-50%,-50%);transition:transform .12s,box-shadow .12s;font-weight:700}
 .st img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
 .st.on{border:3px solid #fff;box-shadow:0 0 22px 6px #fff9;transform:translate(-50%,-50%) scale(1.22);z-index:1}
-.st:hover{transform:translate(-50%,-50%) scale(1.22);z-index:2}
+@media (hover:hover){.st:hover{transform:translate(-50%,-50%) scale(1.22);z-index:2}}
+/* 指が乗っている局（指で隠れないようにPCより少し大きく） */
+.st.hot{transform:translate(-50%,-50%) scale(1.4);z-index:2;box-shadow:0 0 18px 4px #fff7}
+main{touch-action:none}
 #center{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:62%;text-align:center;
  pointer-events:none;text-shadow:0 1px 6px #000}
 #center div{overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
@@ -882,16 +885,18 @@ function draw(){
   b.setAttribute('aria-label',s?s.name:'停止');
   if(s&&s.iconURL){const img=new Image();img.src=s.iconURL;img.alt='';img.onerror=()=>img.replaceWith(label(s.name).slice(0,3));b.append(img)}
   else b.textContent=s?label(s.name).slice(0,3):'⏻';
-  b.onclick=()=>{
-   if(!s){save(true);stop()}
-   else if(playing&&s.key===playing.key){hover=null;document.body.classList.remove('show-wheel');info()}
-   else tune(s);
-  };
+  b.onclick=()=>choose(s);
   b.onpointerenter=e=>{if(e.pointerType==='mouse'){hover=s||{name:'停止'};info()}};
   b.onpointerleave=()=>{hover=null;info()};
   w.append(b);
  });
  mark();info();
+}
+// 局（null は停止）を選んだ時の動作
+function choose(s){
+ if(!s){save(true);stop()}
+ else if(playing&&s.key===playing.key){hover=null;document.body.classList.remove('show-wheel');info()}
+ else tune(s);
 }
 function mark(){
  document.querySelectorAll('.st').forEach(b=>b.classList.toggle('on',b.dataset.key===(playing?playing.key:'')));
@@ -1264,7 +1269,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 26.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+ $('ver').textContent='ver. 27.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
   +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
@@ -1295,6 +1300,58 @@ $('player').addEventListener('pointerdown',e=>{
  $('player').addEventListener(type,clearHold)
 );
 $('player').addEventListener('contextmenu',e=>e.preventDefault());
+// 指を滑らせると、下にある局が大きくなる。離すとその局を選ぶ
+let finger=null;   // {id,x,y,moved,hot}
+const wheelShown=()=>!document.body.classList.contains('playing')||document.body.classList.contains('show-wheel');
+const findTouch=list=>finger&&[...list].find(t=>t.identifier===finger.id);
+function stationAt(x,y){
+ let best=null, min=Infinity;
+ for(const b of $('wheel').querySelectorAll('.st')){
+  const r=b.getBoundingClientRect(), d=Math.hypot(x-r.left-r.width/2,y-r.top-r.height/2);
+  if(d<min&&d<b.offsetWidth*.75){min=d;best=b}
+ }
+ return best;
+}
+const stationOf=key=>all.find(s=>s.key===key)||null;
+function setHot(b){
+ const key=b?b.dataset.key:null;
+ $('wheel').querySelectorAll('.st').forEach(x=>x.classList.toggle('hot',x===b));
+ if(finger.hot===key)return;
+ finger.hot=key;
+ hover=key===null?null:stationOf(key)||{name:'停止'};   // 中央に局名を表示
+ info();
+}
+function dropFinger(){
+ if(!finger)return;
+ setHot(null);finger=null;
+}
+const main_=document.querySelector('main');
+main_.addEventListener('touchstart',e=>{
+ if(wheelShown())holdTriggered=false;
+ if(e.touches.length>1){dropFinger();return}
+ const t=e.changedTouches[0];
+ finger={id:t.identifier,x:t.clientX,y:t.clientY,moved:false,hot:null};
+ if(wheelShown())setHot(stationAt(t.clientX,t.clientY));
+},{passive:true});
+// 長押しで画面が切り替わっても、最初に触れた要素にイベントが届き続ける
+main_.addEventListener('touchmove',e=>{
+ const t=findTouch(e.changedTouches);if(!t)return;
+ if(e.cancelable)e.preventDefault();
+ if(Math.hypot(t.clientX-finger.x,t.clientY-finger.y)>10){finger.moved=true;if(!wheelShown())clearHold()}
+ if(finger.moved&&wheelShown())setHot(stationAt(t.clientX,t.clientY));
+},{passive:false});
+main_.addEventListener('touchend',e=>{
+ const t=findTouch(e.changedTouches);if(!t)return;
+ clearHold();
+ if(!wheelShown()){finger=null;return}
+ if(e.cancelable)e.preventDefault();              // 後から click が重複して発生しないように
+ // 長押ししただけで指を動かしていない場合は、選ばない
+ const b=finger.moved||!holdTriggered?stationAt(t.clientX,t.clientY):null;
+ dropFinger();
+ if(b)choose(stationOf(b.dataset.key));
+},{passive:false});
+main_.addEventListener('touchcancel',dropFinger);
+
 // 回転直後はサイズが確定していないことがあるので、表示領域の変化を監視して描き直す
 new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
 addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
