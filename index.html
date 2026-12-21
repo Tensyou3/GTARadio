@@ -241,6 +241,8 @@ const $=id=>document.getElementById(id), au=$('au');
 /* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
 let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
 function setupSpectrum(){
+ // モバイルは音声をWeb Audioに通さず、<audio>から直接鳴らす（割り込みで無音・停止になりにくくする）
+ if(mobile)return false;
  if(analyser)return true;
  const AC=window.AudioContext||window.webkitAudioContext;
  if(!AC)return false;
@@ -280,17 +282,26 @@ function drawSpectrum() {
   }
   ctx.stroke();
 
-  if (analyser && spectrumData) {
-    analyser.getByteFrequencyData(spectrumData);
+  // モバイルは実音声を解析しないので、再生中だけ擬似的な動きを表示する
+  const fake = mobile && playing && !au.paused && !au.muted;
+  if ((analyser && spectrumData) || fake) {
+    if (analyser) analyser.getByteFrequencyData(spectrumData);
+    const now = performance.now() / 1000;
     const bars = 32, gap = 6, bw = (w - gap * (bars - 1)) / bars;
     const bottom = h - 3, segH = 5, segGap = 2;
     const maxSeg = h / (segH + segGap);
 
     for (let i = 0; i < bars; i++) {
-      const a = Math.floor(Math.pow(i / bars, 2.15) * spectrumData.length);
-      const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.15) * spectrumData.length));
       let v = 0;
-      for (let j = a; j < b; j++) v = Math.max(v, spectrumData[j]);
+      if (fake) {
+        const wave = Math.sin(now * 7.3 + i * .9) * Math.sin(now * 3.1 + i * .37);
+        const beat = Math.pow(Math.abs(Math.sin(now * 6.3)), 6) * (1 - i / bars);
+        v = 255 * Math.max(0, .55 - .3 * i / bars + .25 * wave + .2 * beat);
+      } else {
+        const a = Math.floor(Math.pow(i / bars, 2.15) * spectrumData.length);
+        const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.15) * spectrumData.length));
+        for (let j = a; j < b; j++) v = Math.max(v, spectrumData[j]);
+      }
       const height = Math.max(2, (v / 255) * (h - 9));
       const x = i * (bw + gap);
       const count = Math.floor(height / (segH + segGap));
@@ -942,7 +953,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 23.1 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 23.2 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
