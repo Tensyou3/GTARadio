@@ -860,7 +860,7 @@ function boot() {
       if (pct > 100) return end();
       const bars = Math.floor(pct / 5); // 20段階のバー
       const barStr = '█'.repeat(bars) + '░'.repeat(20 - bars);
-      $('boottext').textContent = `MY RADIO\n\n${barStr}  ${pct}%\n\nLOADING AUDIO STREAM...`;
+      $('boottext').textContent = `GTA Radio\n\n${barStr}  ${pct}%\n\nLOADING AUDIO STREAM...`;
       
       // 進み方に緩急をつけてリアルな読み込み感を出す
       const step = Math.floor(Math.random() * 12) + 4;
