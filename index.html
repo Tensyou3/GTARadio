@@ -318,21 +318,30 @@ function frameInfo(b,p){
  const rate=[44100,48000,32000][si]/(v1?1:ver===2?2:4);
  return {len:Math.floor((v1?144:72)*kbps*1000/rate)+((b[p+2]>>1)&1), dur:(v1?1152:576)/rate, rate};
 }
-async function indexMP3(blob){
- const head=new Uint8Array(await blob.slice(0,10).arrayBuffer());
- let pos=0;
- if(head[0]===73&&head[1]===68&&head[2]===51)    // ID3v2タグ（ジャケット画像など）を飛ばす
-  pos=10+((head[6]&127)<<21|(head[7]&127)<<14|(head[8]&127)<<7|(head[9]&127))+(head[5]&16?10:0);
+const bytes=async(blob,a,b)=>new Uint8Array(await blob.slice(a,b).arrayBuffer());
+const str4=(b,p)=>String.fromCharCode(b[p],b[p+1],b[p+2],b[p+3]);
+const u32=(b,p)=>((b[p]<<24)|(b[p+1]<<16)|(b[p+2]<<8)|b[p+3])>>>0;
+const u64=(b,p)=>u32(b,p)*4294967296+u32(b,p+4);
+
+/* AAC（ADTS）のフレーム */
+function adtsInfo(b,p){
+ if(b[p]!==0xff||(b[p+1]&0xf6)!==0xf0)return null;
+ const rate=[96000,88200,64000,48000,44100,32000,24000,22050,16000,12000,11025,8000,7350][(b[p+2]>>2)&15];
+ const len=((b[p+3]&3)<<11)|(b[p+4]<<3)|(b[p+5]>>5);
+ return rate&&len>7?{len,dur:1024*((b[p+6]&3)+1)/rate}:null;
+}
+/* MP3・AAC: フレームを順に調べて「時間 → ファイル内の位置」の表を作る */
+async function indexFrames(blob,start,info){
  const times=[], offs=[], CHUNK=1<<20;
- let t=0, next=0, synced=false;
- while(pos<blob.size-4){
-  const base=pos, b=new Uint8Array(await blob.slice(base,base+CHUNK).arrayBuffer());
+ let pos=start, t=0, next=0, synced=false;
+ while(pos<blob.size-7){
+  const base=pos, b=await bytes(blob,base,base+CHUNK);
   const final=base+b.length>=blob.size;
   let p=0;
-  while(p+4<=b.length&&(final||p+4096<=b.length)){
-   const f=frameInfo(b,p);
+  while(p+7<=b.length&&(final||p+16384<=b.length)){
+   const f=info(b,p);
    // 位置がずれた後は、次のフレームも正しい場合だけ採用する
-   if(!f||(!synced&&p+f.len+4<=b.length&&!frameInfo(b,p+f.len))){p++;synced=false;continue}
+   if(!f||(!synced&&p+f.len+7<=b.length&&!info(b,p+f.len))){p++;synced=false;continue}
    synced=true;
    if(t>=next){times.push(t);offs.push(base+p);next=t+.5}
    t+=f.dur;p+=f.len;
@@ -340,49 +349,203 @@ async function indexMP3(blob){
   if(final||!p)break;
   pos=base+p;
  }
- if(!offs.length)throw new Error('MP3ではありません');
+ if(!offs.length)throw new Error('音声データが見つかりません');
  times.push(t);offs.push(blob.size);
- return {times,offs};
+ return {times,read:(a,z)=>blob.slice(offs[a],offs[z]).arrayBuffer()};
+}
+
+/* WAV: 必要な部分にヘッダーを付け直す */
+async function indexWAV(blob){
+ let p=12, fmt=null;
+ while(p+8<=blob.size){
+  const h=await bytes(blob,p,p+8), size=new DataView(h.buffer).getUint32(4,true), id=str4(h,0);
+  if(id==='fmt ')fmt=await bytes(blob,p,p+8+size+(size&1));
+  if(id==='data'){
+   if(!fmt)break;
+   const v=new DataView(fmt.buffer), rate=v.getUint32(12,true), align=v.getUint16(20,true);
+   const data=p+8, len=Math.min(size||blob.size,blob.size-data), step=Math.round(rate/2)*align;
+   const times=[], offs=[];
+   for(let o=0;o<len;o+=step){times.push(o/align/rate);offs.push(o)}
+   times.push(len/align/rate);offs.push(len);
+   return {times,read:(a,z)=>{
+    const n=offs[z]-offs[a], head=new Uint8Array(12+fmt.length+8), d=new DataView(head.buffer);
+    const tag=(at,s)=>{for(let i=0;i<4;i++)head[at+i]=s.charCodeAt(i)};
+    tag(0,'RIFF');d.setUint32(4,head.length-8+n,true);tag(8,'WAVE');head.set(fmt,12);
+    tag(12+fmt.length,'data');d.setUint32(16+fmt.length,n,true);
+    return new Blob([head,blob.slice(data+offs[a],data+offs[z])]).arrayBuffer();
+   }};
+  }
+  p+=8+size+(size&1);
+ }
+ throw new Error('WAVを読めません');
+}
+
+/* M4A / MP4: 中のAACフレームの位置を調べ、必要な部分だけADTS形式に詰め直す */
+function boxes(b,from=0,to=b.length){
+ const out=[];
+ for(let p=from;p+8<=to;){
+  let size=u32(b,p), head=8;
+  if(size===1){size=u64(b,p+8);head=16}else if(size===0)size=to-p;
+  if(size<head)break;
+  out.push({type:str4(b,p+4),start:p+head,end:Math.min(to,p+size)});
+  p+=size;
+ }
+ return out;
+}
+const child=(b,box,...path)=>path.reduce((x,t)=>x&&boxes(b,x.start,x.end).find(c=>c.type===t),box);
+function aacConfig(b,stsd){
+ const e=boxes(b,stsd.start+8,stsd.end)[0];
+ if(!e||e.type!=='mp4a')throw new Error('AAC以外のM4Aです（'+(e?e.type:'不明')+'）');
+ const ver=(b[e.start+8]<<8)|b[e.start+9];
+ for(let p=e.start+(ver===1?44:ver===2?64:28);p+8<e.end;p++){
+  if(str4(b,p)!=='esds')continue;
+  for(let q=p+8;q<e.end-2;q++){
+   if(b[q]!==5)continue;                          // AudioSpecificConfig
+   let r=q+1;while(b[r]&0x80)r++;r++;
+   const type=b[r]>>3, freq=((b[r]&7)<<1)|(b[r+1]>>7), ch=(b[r+1]>>3)&15;
+   if(freq<13&&ch>0&&ch<8&&type>0&&type<32)return {profile:type<=4?type:2,freq,ch};
+  }
+ }
+ throw new Error('AACの設定を読めません');
+}
+async function indexMP4(blob){
+ let moov=null; const moofs=[];
+ for(let p=0;p+8<=blob.size;){
+  const h=await bytes(blob,p,p+16);
+  let size=u32(h,0);const type=str4(h,4);
+  if(size===1)size=u64(h,8);else if(size===0)size=blob.size-p;
+  if(size<8)break;
+  if(type==='moov')moov=await bytes(blob,p,p+size);
+  if(type==='moof')moofs.push([p,size]);
+  p+=size;
+ }
+ if(!moov)throw new Error('M4Aの情報がありません');
+ const root=boxes(moov)[0];
+ const trak=boxes(moov,root.start,root.end).find(x=>{
+  const h=x.type==='trak'&&child(moov,x,'mdia','hdlr');return h&&str4(moov,h.start+8)==='soun'});
+ if(!trak)throw new Error('音声トラックがありません');
+ const mdhd=child(moov,trak,'mdia','mdhd'), scale=u32(moov,mdhd.start+(moov[mdhd.start]===1?20:12));
+ const stbl=child(moov,trak,'mdia','minf','stbl'), get=t=>child(moov,stbl,t);
+ const cfg=aacConfig(moov,get('stsd'));
+ const off=[], len=[], time=[];
+ let t=0;
+ const add=(o,n,d)=>{off.push(o);len.push(n);time.push(t/scale);t+=d};
+
+ const stsz=get('stsz'), count=stsz?u32(moov,stsz.start+8):0;
+ if(count){                                      // 通常のM4A
+  const fixed=u32(moov,stsz.start+4), stsc=get('stsc'), stts=get('stts'), co=get('stco')||get('co64');
+  const wide=co.type==='co64', chunks=u32(moov,co.start+4);
+  let n=0, sc=0, tt=0, left=u32(moov,stts.start+8);
+  for(let c=0;c<chunks&&n<count;c++){
+   while(sc+1<u32(moov,stsc.start+4)&&u32(moov,stsc.start+8+(sc+1)*12)<=c+1)sc++;
+   let o=wide?u64(moov,co.start+8+c*8):u32(moov,co.start+8+c*4);
+   for(let k=u32(moov,stsc.start+12+sc*12);k>0&&n<count;k--,n++){
+    while(!left)left=u32(moov,stts.start+8+ ++tt*8);
+    left--;
+    const size=fixed||u32(moov,stsz.start+12+n*4);
+    add(o,size,u32(moov,stts.start+12+tt*8));o+=size;
+   }
+  }
+ }
+ const trex=child(moov,root,'mvex','trex');
+ for(const [at,size] of moofs){                   // 分割形式（fMP4）
+  const b=await bytes(blob,at,at+size), traf=child(b,boxes(b)[0],'traf');
+  const tfhd=child(b,traf,'tfhd'), flags=u32(b,tfhd.start)&0xffffff;
+  let q=tfhd.start+8, base=at, ddur=trex?u32(moov,trex.start+12):1024, dsize=trex?u32(moov,trex.start+16):0;
+  if(flags&1){base=u64(b,q);q+=8}
+  if(flags&2)q+=4;
+  if(flags&8){ddur=u32(b,q);q+=4}
+  if(flags&16)dsize=u32(b,q);
+  let o=base;
+  for(const run of boxes(b,traf.start,traf.end).filter(x=>x.type==='trun')){
+   const f=u32(b,run.start)&0xffffff, n=u32(b,run.start+4);
+   let r=run.start+8;
+   if(f&1){o=base+(u32(b,r)|0);r+=4}
+   if(f&4)r+=4;
+   for(let i=0;i<n;i++){
+    let d=ddur, z=dsize;
+    if(f&0x100){d=u32(b,r);r+=4}
+    if(f&0x200){z=u32(b,r);r+=4}
+    if(f&0x400)r+=4;
+    if(f&0x800)r+=4;
+    add(o,z,d);o+=z;
+   }
+  }
+ }
+ if(!off.length)throw new Error('M4Aの音声データがありません');
+ time.push(t/scale);
+ return {times:time,read:async(a,z)=>{
+  const from=off[a], src=await bytes(blob,from,off[z-1]+len[z-1]);
+  let total=0;for(let i=a;i<z;i++)total+=len[i]+7;
+  const out=new Uint8Array(total);
+  for(let i=a,p=0;i<z;i++){
+   const n=len[i]+7;
+   out.set([0xff,0xf1,((cfg.profile-1)<<6)|(cfg.freq<<2)|(cfg.ch>>2),((cfg.ch&3)<<6)|(n>>11),(n>>3)&255,((n&7)<<5)|31,0xfc],p);
+   out.set(src.subarray(off[i]-from,off[i]-from+len[i]),p+7);
+   p+=n;
+  }
+  return out.buffer;
+ }};
+}
+// 拡張子ではなく中身で形式を判断する
+async function buildIndex(blob){
+ const head=await bytes(blob,0,12);
+ if(str4(head,4)==='ftyp')return indexMP4(blob);
+ if(str4(head,0)==='RIFF')return indexWAV(blob);
+ if(str4(head,0)==='OggS'||str4(head,0)==='fLaC'||u32(head,0)===0x1a45dfa3)
+  throw new Error('この形式（Ogg / FLAC / WebM）は長いファイルの解析に未対応です');
+ let pos=0;
+ if(head[0]===73&&head[1]===68&&head[2]===51)    // ID3v2タグ（ジャケット画像など）を飛ばす
+  pos=10+((head[6]&127)<<21|(head[7]&127)<<14|(head[8]&127)<<7|(head[9]&127))+(head[5]&16?10:0);
+ const h=await bytes(blob,pos,pos+2);
+ return indexFrames(blob,pos,h[0]===0xff&&(h[1]&0xf6)===0xf0?adtsInfo:frameInfo);
 }
 
 /* 曲ファイルの一部だけをデコードする */
 const indexes=new WeakMap();
-let segs=new Map(), segBlob=null, offline=null;
+let segs=new Map(), segBlob=null, offline=null, spectrumError='';
 function decodePCM(buf){
  const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
- offline=offline||new OC(1,1,ARATE);
- return new Promise((ok,ng)=>{const r=offline.decodeAudioData(buf,ok,ng);if(r&&r.catch)r.catch(ng)});
+ if(!offline){try{offline=new OC(1,1,ARATE)}catch{offline=new OC(1,1,44100)}}   // 古いiOSは32000Hz不可
+ return new Promise((ok,ng)=>{
+  const fail=e=>ng(new Error('デコードできません'+(e&&e.name?'（'+e.name+'）':'')));
+  const r=offline.decodeAudioData(buf,ok,fail);if(r&&r.catch)r.catch(fail);
+ });
 }
 function toMono(a){
  const d=a.getChannelData(0).slice();
  if(a.numberOfChannels>1){const r=a.getChannelData(1);for(let i=0;i<d.length;i++)d[i]=(d[i]+r[i])/2}
  return d;
 }
-async function loadSegment(track_,n){
- const blob=track_.blob;
- if(/\.mp3$/i.test(track_.file)){
-  if(!indexes.has(blob))indexes.set(blob,indexMP3(blob));
-  const {times,offs}=await indexes.get(blob);
-  let a=0;while(a+1<times.length-1&&times[a+1]<=n*SEG-.5)a++;      // 少し手前から（デコードの立ち上がり分）
-  let b=a;while(b<times.length-1&&times[b]<(n+1)*SEG+.5)b++;
-  const pcm=await decodePCM(await blob.slice(offs[a],offs[b]).arrayBuffer());
-  return {start:times[a],data:toMono(pcm)};
+async function loadSegment(tr,n){
+ const blob=tr.blob;
+ if(!indexes.has(blob))indexes.set(blob,buildIndex(blob));
+ let index;
+ try{index=await indexes.get(blob)}
+ catch(e){
+  if(tr.dur>600)throw e;                         // 短い曲は全体をデコードできる
+  const a=await decodePCM(await blob.arrayBuffer());
+  return {start:0,rate:a.sampleRate,data:toMono(a)};
  }
- // MP3以外は部分デコードできないので、短い曲だけ全体をデコードする
- if(track_.dur>600)throw new Error('長すぎるため解析できません');
- return {start:0,data:toMono(await decodePCM(await blob.arrayBuffer()))};
+ const {times}=index, last=times.length-1;
+ // 指定した時間以下で一番後ろの区切り
+ const find=t=>{let lo=0,hi=last;while(lo<hi){const m=(lo+hi+1)>>1;if(times[m]<=t)lo=m;else hi=m-1}return lo};
+ const a=Math.min(last-1,find(n*SEG-.5));        // 少し手前から（デコードの立ち上がり分）
+ const z=Math.min(last,find((n+1)*SEG+.5)+1);
+ const pcm=await decodePCM(await index.read(a,z));
+ return {start:times[a],rate:pcm.sampleRate,data:toMono(pcm)};
 }
-// 戻り値: {data,start} / null（準備中） / false（解析できない）
+// 戻り値: {data,start,rate} / null（準備中） / false（解析できない）
 function segmentAt(tr,time){
- if(segBlob!==tr.blob){segBlob=tr.blob;segs=new Map()}
- const whole=!/\.mp3$/i.test(tr.file), n=whole?0:Math.floor(time/SEG), cache=segs;
+ if(segBlob!==tr.blob){segBlob=tr.blob;segs=new Map();spectrumError=''}
+ const n=Math.floor(time/SEG), cache=segs;
  const need=k=>{
   if(cache.has(k))return;
   cache.set(k,null);
-  loadSegment(tr,k).then(v=>cache.set(k,v),()=>cache.set(k,false));
+  loadSegment(tr,k).then(v=>{cache.set(k,v);spectrumError=''},e=>{cache.set(k,false);spectrumError=e&&e.message||String(e)});
  };
  need(n);
- if(!whole&&time%SEG>SEG-3&&(n+1)*SEG<tr.dur)need(n+1);             // 次の区間を先に用意
+ if(time%SEG>SEG-3&&(n+1)*SEG<tr.dur)need(n+1);                     // 次の区間を先に用意
  for(const k of cache.keys())if(k!==n&&k!==n+1)cache.delete(k);     // 古い区間は捨ててメモリを節約
  return cache.get(n);
 }
@@ -396,11 +559,11 @@ function audioTime(){
 function mobileBands(){
  const tr=playing.tracks[track], time=audioTime(), seg=segmentAt(tr,time);
  if(!seg)return seg;
- const from=Math.round((time-seg.start)*ARATE)-FFT_N/2;
+ const from=Math.round((time-seg.start)*seg.rate)-FFT_N/2;
  for(let i=0;i<FFT_N;i++){re[i]=(seg.data[from+i]||0)*win[i];im[i]=0}
  fft();
  for(let k=0;k<pw.length;k++)pw[k]=(re[k]*re[k]+im[k]*im[k])/(FFT_N*FFT_N);
- return bandLevels(pw,ARATE/FFT_N);
+ return bandLevels(pw,seg.rate/FFT_N);
 }
 function desktopBands(){
  analyser.getFloatFrequencyData(spectrumData);                       // dB値
@@ -441,7 +604,7 @@ function drawSpectrum() {
       .25 * Math.sin(now * 7.3 + i * .9) * Math.sin(now * 3.1 + i * .37)));
   }
   const tag = document.querySelector('.spectrumStereo');
-  const tagText = simulated ? 'SIMULATED' : 'STEREO';
+  const tagText = simulated ? 'SIMULATED' : active && mobile && target === null ? 'LOADING' : 'STEREO';
   if (tag.textContent !== tagText) tag.textContent = tagText;
 
   const gap = 6, bw = (w - gap * (BARS - 1)) / BARS;
@@ -1101,7 +1264,8 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 25.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 26.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+  +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
