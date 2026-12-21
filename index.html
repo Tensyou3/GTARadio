@@ -239,7 +239,7 @@ body input{-webkit-user-select:text;user-select:text}
 const $=id=>document.getElementById(id), au=$('au');
 
 /* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
-let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null;
+let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null, spectrumPower=null;
 function setupSpectrum(){
  // モバイルは音声をWeb Audioに通さず、<audio>から直接鳴らす（割り込みで無音・停止になりにくくする）
  if(mobile)return false;
@@ -249,9 +249,10 @@ function setupSpectrum(){
  try{
   audioContext=new AC();
   analyser=audioContext.createAnalyser();
-  analyser.fftSize=512;
-  analyser.smoothingTimeConstant=.78;
-  spectrumData=new Uint8Array(analyser.frequencyBinCount);
+  analyser.fftSize=FFT_N;
+  analyser.smoothingTimeConstant=0;          // 動きの滑らかさは描画側でそろえる
+  spectrumData=new Float32Array(analyser.frequencyBinCount);
+  spectrumPower=new Float32Array(analyser.frequencyBinCount);
   spectrumSource=audioContext.createMediaElementSource(au);
   spectrumSource.connect(analyser);
   outGain=audioContext.createGain();
@@ -263,6 +264,149 @@ function setupSpectrum(){
 }
 // 消音（位置を移動する間、飛びや巻き戻りの音を出さない）
 function setMute(m){au.muted=m;if(outGain)outGain.gain.value=m?0:1}
+/* ---- スペクトラム解析（PC・モバイル共通） ----
+   PC: 再生中の音を AnalyserNode で解析
+   モバイル: 再生経路はそのままにして、同じ曲ファイルを数秒ずつ別にデコードし、再生位置の音を解析 */
+const FFT_N=4096, BARS=32, F_LOW=40, F_HIGH=16000;
+const DB_MIN=-60, DB_MAX=-6;            // バーの下端と上端（dB）。大きくしたい時は両方下げる
+const SEG=8, ARATE=32000;               // 一度にデコードする秒数、解析用サンプリング周波数
+const levels=new Float32Array(BARS);
+let drawnAt=0;
+
+// パワースペクトルを、対数間隔の周波数帯ごとに合計する（0dB = 最大音量の正弦波）
+function bandLevels(power,binHz){
+ const out=new Float32Array(BARS);
+ for(let i=0;i<BARS;i++){
+  const lo=F_LOW*Math.pow(F_HIGH/F_LOW,i/BARS)/binHz, hi=F_LOW*Math.pow(F_HIGH/F_LOW,(i+1)/BARS)/binHz;
+  let sum=0;
+  for(let k=Math.round(lo);k<=Math.round(hi)&&k<power.length;k++)
+   sum+=power[k]*Math.max(0,Math.min(hi,k+.5)-Math.max(lo,k-.5));
+  const db=10*Math.log10(sum/(.25*.3046)+1e-12);   // .3046 = Blackman窓の二乗平均
+  out[i]=Math.max(0,Math.min(1,(db-DB_MIN)/(DB_MAX-DB_MIN)));
+ }
+ return out;
+}
+const win=Float32Array.from({length:FFT_N},(_,i)=>.42-.5*Math.cos(2*Math.PI*i/FFT_N)+.08*Math.cos(4*Math.PI*i/FFT_N));
+const re=new Float32Array(FFT_N), im=new Float32Array(FFT_N), pw=new Float32Array(FFT_N/2);
+function fft(){
+ for(let i=1,j=0;i<FFT_N;i++){
+  let bit=FFT_N>>1;
+  for(;j&bit;bit>>=1)j^=bit;
+  j^=bit;
+  if(i<j){let t=re[i];re[i]=re[j];re[j]=t;t=im[i];im[i]=im[j];im[j]=t}
+ }
+ for(let len=2;len<=FFT_N;len<<=1){
+  const a=-2*Math.PI/len, sr=Math.cos(a), si=Math.sin(a), half=len>>1;
+  for(let i=0;i<FFT_N;i+=len){
+   let cr=1,ci=0;
+   for(let k=0;k<half;k++){
+    const p=i+k,q=p+half, xr=re[q]*cr-im[q]*ci, xi=re[q]*ci+im[q]*cr;
+    re[q]=re[p]-xr;im[q]=im[p]-xi;re[p]+=xr;im[p]+=xi;
+    const n=cr*sr-ci*si;ci=cr*si+ci*sr;cr=n;
+   }
+  }
+ }
+}
+
+/* MP3のフレームを調べて「時間 → ファイル内の位置」の表を作る */
+function frameInfo(b,p){
+ if(b[p]!==0xff||(b[p+1]&0xe0)!==0xe0)return null;
+ const ver=(b[p+1]>>3)&3, layer=(b[p+1]>>1)&3, bi=b[p+2]>>4, si=(b[p+2]>>2)&3;
+ if(ver===1||layer!==1||bi===0||bi===15||si===3)return null;
+ const v1=ver===3;
+ const kbps=(v1?[0,32,40,48,56,64,80,96,112,128,160,192,224,256,320]:[0,8,16,24,32,40,48,56,64,80,96,112,128,144,160])[bi];
+ const rate=[44100,48000,32000][si]/(v1?1:ver===2?2:4);
+ return {len:Math.floor((v1?144:72)*kbps*1000/rate)+((b[p+2]>>1)&1), dur:(v1?1152:576)/rate, rate};
+}
+async function indexMP3(blob){
+ const head=new Uint8Array(await blob.slice(0,10).arrayBuffer());
+ let pos=0;
+ if(head[0]===73&&head[1]===68&&head[2]===51)    // ID3v2タグ（ジャケット画像など）を飛ばす
+  pos=10+((head[6]&127)<<21|(head[7]&127)<<14|(head[8]&127)<<7|(head[9]&127))+(head[5]&16?10:0);
+ const times=[], offs=[], CHUNK=1<<20;
+ let t=0, next=0, synced=false;
+ while(pos<blob.size-4){
+  const base=pos, b=new Uint8Array(await blob.slice(base,base+CHUNK).arrayBuffer());
+  const final=base+b.length>=blob.size;
+  let p=0;
+  while(p+4<=b.length&&(final||p+4096<=b.length)){
+   const f=frameInfo(b,p);
+   // 位置がずれた後は、次のフレームも正しい場合だけ採用する
+   if(!f||(!synced&&p+f.len+4<=b.length&&!frameInfo(b,p+f.len))){p++;synced=false;continue}
+   synced=true;
+   if(t>=next){times.push(t);offs.push(base+p);next=t+.5}
+   t+=f.dur;p+=f.len;
+  }
+  if(final||!p)break;
+  pos=base+p;
+ }
+ if(!offs.length)throw new Error('MP3ではありません');
+ times.push(t);offs.push(blob.size);
+ return {times,offs};
+}
+
+/* 曲ファイルの一部だけをデコードする */
+const indexes=new WeakMap();
+let segs=new Map(), segBlob=null, offline=null;
+function decodePCM(buf){
+ const OC=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+ offline=offline||new OC(1,1,ARATE);
+ return new Promise((ok,ng)=>{const r=offline.decodeAudioData(buf,ok,ng);if(r&&r.catch)r.catch(ng)});
+}
+function toMono(a){
+ const d=a.getChannelData(0).slice();
+ if(a.numberOfChannels>1){const r=a.getChannelData(1);for(let i=0;i<d.length;i++)d[i]=(d[i]+r[i])/2}
+ return d;
+}
+async function loadSegment(track_,n){
+ const blob=track_.blob;
+ if(/\.mp3$/i.test(track_.file)){
+  if(!indexes.has(blob))indexes.set(blob,indexMP3(blob));
+  const {times,offs}=await indexes.get(blob);
+  let a=0;while(a+1<times.length-1&&times[a+1]<=n*SEG-.5)a++;      // 少し手前から（デコードの立ち上がり分）
+  let b=a;while(b<times.length-1&&times[b]<(n+1)*SEG+.5)b++;
+  const pcm=await decodePCM(await blob.slice(offs[a],offs[b]).arrayBuffer());
+  return {start:times[a],data:toMono(pcm)};
+ }
+ // MP3以外は部分デコードできないので、短い曲だけ全体をデコードする
+ if(track_.dur>600)throw new Error('長すぎるため解析できません');
+ return {start:0,data:toMono(await decodePCM(await blob.arrayBuffer()))};
+}
+// 戻り値: {data,start} / null（準備中） / false（解析できない）
+function segmentAt(tr,time){
+ if(segBlob!==tr.blob){segBlob=tr.blob;segs=new Map()}
+ const whole=!/\.mp3$/i.test(tr.file), n=whole?0:Math.floor(time/SEG), cache=segs;
+ const need=k=>{
+  if(cache.has(k))return;
+  cache.set(k,null);
+  loadSegment(tr,k).then(v=>cache.set(k,v),()=>cache.set(k,false));
+ };
+ need(n);
+ if(!whole&&time%SEG>SEG-3&&(n+1)*SEG<tr.dur)need(n+1);             // 次の区間を先に用意
+ for(const k of cache.keys())if(k!==n&&k!==n+1)cache.delete(k);     // 古い区間は捨ててメモリを節約
+ return cache.get(n);
+}
+// currentTime の更新が粗い端末でも滑らかに動くように補間する
+let clockT=-1, clockAt=0;
+function audioTime(){
+ const t=au.currentTime, now=performance.now();
+ if(t!==clockT){clockT=t;clockAt=now}
+ return t+Math.min(.25,(now-clockAt)/1000)*au.playbackRate;
+}
+function mobileBands(){
+ const tr=playing.tracks[track], time=audioTime(), seg=segmentAt(tr,time);
+ if(!seg)return seg;
+ const from=Math.round((time-seg.start)*ARATE)-FFT_N/2;
+ for(let i=0;i<FFT_N;i++){re[i]=(seg.data[from+i]||0)*win[i];im[i]=0}
+ fft();
+ for(let k=0;k<pw.length;k++)pw[k]=(re[k]*re[k]+im[k]*im[k])/(FFT_N*FFT_N);
+ return bandLevels(pw,ARATE/FFT_N);
+}
+function desktopBands(){
+ analyser.getFloatFrequencyData(spectrumData);                       // dB値
+ for(let k=0;k<spectrumData.length;k++)spectrumPower[k]=Math.pow(10,spectrumData[k]/10);
+ return bandLevels(spectrumPower,audioContext.sampleRate/FFT_N);
+}
 function drawSpectrum() {
     if (au.seeking) return;
   const canvas = $('spectrum'), ctx = canvas.getContext('2d');
@@ -282,36 +426,40 @@ function drawSpectrum() {
   }
   ctx.stroke();
 
-  // モバイルは実音声を解析しないので、再生中だけ擬似的な動きを表示する
-  const fake = mobile && playing && !au.paused && !au.muted;
-  if ((analyser && spectrumData) || fake) {
-    if (analyser) analyser.getByteFrequencyData(spectrumData);
-    const now = performance.now() / 1000;
-    const bars = 32, gap = 6, bw = (w - gap * (bars - 1)) / bars;
-    const bottom = h - 3, segH = 5, segGap = 2;
-    const maxSeg = h / (segH + segGap);
+  const active = !!playing && !au.paused && !au.muted;
+  let target = null, simulated = false;
+  if (active) target = mobile ? mobileBands() : analyser ? desktopBands() : null;
 
-    for (let i = 0; i < bars; i++) {
-      let v = 0;
-      if (fake) {
-        const wave = Math.sin(now * 7.3 + i * .9) * Math.sin(now * 3.1 + i * .37);
-        const beat = Math.pow(Math.abs(Math.sin(now * 6.3)), 6) * (1 - i / bars);
-        v = 255 * Math.max(0, .55 - .3 * i / bars + .25 * wave + .2 * beat);
-      } else {
-        const a = Math.floor(Math.pow(i / bars, 2.15) * spectrumData.length);
-        const b = Math.max(a + 1, Math.floor(Math.pow((i + 1) / bars, 2.15) * spectrumData.length));
-        for (let j = a; j < b; j++) v = Math.max(v, spectrumData[j]);
-      }
-      const height = Math.max(2, (v / 255) * (h - 9));
-      const x = i * (bw + gap);
-      const count = Math.floor(height / (segH + segGap));
+  const now = performance.now() / 1000;
+  const dt = Math.min(.1, Math.max(0, now - drawnAt));
+  drawnAt = now;
 
-      for (let j = 0; j < count; j++) {
-        const y = bottom - (j + 1) * (segH + segGap);
-        const level = j / maxSeg;
-        ctx.fillStyle = level > 0.78 ? '#e2d95b' : level > 0.52 ? '#b6dc58' : '#69c94c';
-        ctx.fillRect(x, y, bw, segH);
-      }
+  // 解析できないファイルだけ擬似表示にする
+  if (target === false) {
+    simulated = true;
+    target = levels.map((_, i) => Math.max(0, .55 - .3 * i / BARS +
+      .25 * Math.sin(now * 7.3 + i * .9) * Math.sin(now * 3.1 + i * .37)));
+  }
+  const tag = document.querySelector('.spectrumStereo');
+  const tagText = simulated ? 'SIMULATED' : 'STEREO';
+  if (tag.textContent !== tagText) tag.textContent = tagText;
+
+  const gap = 6, bw = (w - gap * (BARS - 1)) / BARS;
+  const bottom = h - 3, segH = 5, segGap = 2;
+  const maxSeg = h / (segH + segGap);
+
+  for (let i = 0; i < BARS; i++) {
+    // 上がる時はすぐ、下がる時はゆっくり
+    levels[i] = active ? Math.max(target ? target[i] : 0, levels[i] - dt * 2.2) : 0;
+    const height = Math.max(2, levels[i] * (h - 9));
+    const x = i * (bw + gap);
+    const count = Math.floor(height / (segH + segGap));
+
+    for (let j = 0; j < count; j++) {
+      const y = bottom - (j + 1) * (segH + segGap);
+      const level = j / maxSeg;
+      ctx.fillStyle = level > 0.78 ? '#e2d95b' : level > 0.52 ? '#b6dc58' : '#69c94c';
+      ctx.fillRect(x, y, bw, segH);
     }
   }
 }
@@ -953,7 +1101,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 24.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 25.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
