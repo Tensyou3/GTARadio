@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-title" content="Myラジオ">
+<meta name="apple-mobile-web-app-title" content="GTA Radio">
 <meta name="theme-color" content="#111013">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon.png">
@@ -953,7 +953,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 23.2 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
+ $('ver').textContent='ver. 24.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
