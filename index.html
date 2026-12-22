@@ -72,7 +72,11 @@ body.playing #player{display:flex}
 }
 button,select,.btn{background:#0009;color:#fff;border:1px solid #fff3;border-radius:10px;
  padding:9px 14px;font:inherit;cursor:pointer}
-select{max-width:55vw;text-align:center}
+#sel{display:flex;align-items:center;justify-content:center;gap:8px;max-width:62vw}
+#sel .sname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#sel .sarrow{flex:none;opacity:.7;font-size:12px}
+#sel .sicon{width:22px;height:22px;flex:none;object-fit:contain;border-radius:5px}
+#sel:disabled .sarrow{display:none}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;
  padding:12px 0}
 #wheel{position:relative;flex:none}
@@ -101,8 +105,14 @@ footer button{min-width:92px;padding:12px}
 button:disabled{opacity:.4;cursor:default}
 #tracks{max-height:60vh;overflow:auto;margin-top:6px}
 dialog #tracks button{text-align:left;display:flex;align-items:center;gap:10px}
-#tracks .tlogo{width:28px;height:28px;flex:none;object-fit:contain;border-radius:5px;background:#0006}
-#tracks .ttext{min-width:0;flex:1}
+#tracks .tlogo,#serlist .tlogo{width:28px;height:28px;flex:none;object-fit:contain;border-radius:5px;background:#0006}
+#tracks .tlogo.ph,#serlist .tlogo.ph{background:none}
+#tracks .ttext,#serlist .ttext{min-width:0;flex:1}
+#serdlg[open]{display:flex;flex-direction:column;max-height:85vh;max-height:85dvh;overflow:hidden}
+#serlist{flex:1 1 auto;min-height:0;overflow:auto;margin-top:6px}
+dialog #serlist button{text-align:left;display:flex;align-items:center;gap:10px}
+dialog #serlist button.cur{border-color:#fff;background:#fff3}
+#serdlg>b,#serdlg>button{flex:none}
 #tracks button small{display:block;color:#fffa}
 dialog #tracks button.cur{border-color:#fff;background:#fff3}
 html{overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
@@ -115,7 +125,7 @@ main{min-width:0;overflow:hidden}
  header,footer{flex:none;flex-direction:column;flex-wrap:nowrap;justify-content:center;align-items:stretch}
  header{width:150px;padding:8px}
  footer{width:128px;padding:8px}
- header select{max-width:100%}
+ header #sel{max-width:100%}
  main{padding:4px 0}
  #player{gap:6px;padding:4px;width:100%}
  #stationIcon{width:min(34vh,150px);height:min(34vh,150px)}
@@ -154,8 +164,8 @@ body input{-webkit-user-select:text;user-select:text}
  .drumbox::after{top:40px}
  #sleepdlg button{display:inline-block;width:32%;margin-top:8px;padding:8px 2px;font-size:14px}
 }
-#bootrow{display:flex;align-items:center;gap:10px;margin-top:14px}
-#bootrow input{width:20px;height:20px}
+#bootrow,#specrow{display:flex;align-items:center;gap:10px;margin-top:14px}
+#bootrow input,#specrow input{width:20px;height:20px;flex:none}
 /* 起動アニメーション */
 #boot{position:fixed;inset:0;z-index:100;background:#40318d;color:#a5a0ff;overflow:hidden;cursor:pointer;
  padding:calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right)) 18px calc(18px + env(safe-area-inset-left));
@@ -170,9 +180,7 @@ body input{-webkit-user-select:text;user-select:text}
 <script>try{if(localStorage.getItem('my-radio-boot')==='off')document.getElementById('boot').hidden=true}catch{}</script>
 <div id="bg"></div>
 <header>
- <button id="sprev" aria-label="前のシリーズ">◀</button>
- <select id="sel" aria-label="シリーズ"></select>
- <button id="snext" aria-label="次のシリーズ">▶</button>
+ <button id="sel" aria-label="シリーズを選ぶ"></button>
  <button id="menu" aria-label="読み込み">⚙</button>
  <div id="volbox"><label for="volume">音量</label><input id="volume" type="range" min="0" max="1" step="0.01" value="0.8"><span id="volvalue">80%</span></div>
 </header>
@@ -220,9 +228,15 @@ body input{-webkit-user-select:text;user-select:text}
  <label class="btn">zipを読み込む（iPhone向け）<input id="zip" type="file" accept=".zip,application/zip" multiple hidden></label>
  <button id="delopen">局を削除</button>
  <label id="bootrow"><input id="bootopt" type="checkbox">起動アニメーション</label>
+ <label id="specrow"><input id="specopt" type="checkbox">スペクトラム表示（オフで解析も停止）</label>
  <p id="msg"></p>
  <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
  <button id="close">閉じる</button>
+</dialog>
+<dialog id="serdlg">
+ <b>シリーズを選んでください</b>
+ <div id="serlist"></div>
+ <button id="serclose">閉じる</button>
 </dialog>
 <dialog id="deldlg">
  <b>削除する局を選んでください</b>
@@ -245,9 +259,10 @@ const $=id=>document.getElementById(id), au=$('au');
 
 /* ---- 実音声に反応するレトロ・スペクトラムアナライザー ---- */
 let audioContext=null, outGain=null, analyser=null, spectrumSource=null, spectrumFrame=0, spectrumData=null, spectrumPower=null;
+let spectrumOn=(()=>{try{return localStorage.getItem('my-radio-spectrum')!=='off'}catch{return true}})();   // オフなら解析も描画もしない
 function setupSpectrum(){
  // モバイルは音声をWeb Audioに通さず、<audio>から直接鳴らす（割り込みで無音・停止になりにくくする）
- if(mobile)return false;
+ if(mobile||!spectrumOn)return false;
  if(analyser)return true;
  const AC=window.AudioContext||window.webkitAudioContext;
  if(!AC)return false;
@@ -576,7 +591,7 @@ function desktopBands(){
  return bandLevels(spectrumPower,audioContext.sampleRate/FFT_N);
 }
 function drawSpectrum() {
-    if (au.seeking) return;
+    if (au.seeking||!spectrumOn) return;
   const canvas = $('spectrum'), ctx = canvas.getContext('2d');
   if (!ctx) return;
   const w = canvas.width, h = canvas.height;
@@ -632,9 +647,10 @@ function drawSpectrum() {
   }
 }
 function animateSpectrum(){
- if(spectrumFrame)return;
+ if(spectrumFrame||!spectrumOn||document.hidden)return;       // 裏では解析しない
  const loop=()=>{
   spectrumFrame=0;
+  if(!spectrumOn||document.hidden)return;
   if(au.paused||!playing){drawSpectrum();return}
   drawSpectrum();spectrumFrame=requestAnimationFrame(loop);
  };
@@ -642,7 +658,20 @@ function animateSpectrum(){
 }
 function stopSpectrum(){
  if(spectrumFrame){cancelAnimationFrame(spectrumFrame);spectrumFrame=0}
- drawSpectrum();
+ if(spectrumOn&&!document.hidden)drawSpectrum();
+}
+document.addEventListener('visibilitychange',()=>{
+ if(document.hidden){if(spectrumFrame){cancelAnimationFrame(spectrumFrame);spectrumFrame=0}}
+ else if(playing&&!au.paused)animateSpectrum();
+});
+function applySpectrumSetting(){
+ $('spectrumPanel').hidden=!spectrumOn;
+ if(spectrumOn){
+  if(playing){setupSpectrum();if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});if(!au.paused)animateSpectrum()}
+ }else{
+  if(spectrumFrame){cancelAnimationFrame(spectrumFrame);spectrumFrame=0}
+  segs=new Map();segBlob=null;spectrumError='';levels.fill(0);   // 読み込み済みの解析データも捨てる
+ }
 }
 au.addEventListener('playing',animateSpectrum);
 au.addEventListener('pause',stopSpectrum);
@@ -863,12 +892,21 @@ async function load(){
  all.sort((a,b)=>sorter(a.series,b.series)||sorter(a.name,b.name));
  const list=[...new Set(all.map(s=>s.series))];
  if(!list.includes(series))series=list[0]||'';
- $('sel').replaceChildren(...list.map(s=>new Option(label(s),s)));
- $('sel').value=series;
+ updateSel();
  last=last&&all.find(s=>s.key===last.key)||null;
  draw();controls();
 }
 const shown=()=>all.filter(s=>s.series===series);
+const seriesList=()=>[...new Set(all.map(s=>s.series))];
+const seriesLogo=se=>logos[logoKey(se)]||logos[logoKey(label(se))]||null;   // logo/シリーズ名.png
+function updateSel(){
+ const b=$('sel'), L=series&&seriesLogo(series), kids=[];
+ if(L){const i=new Image();i.src=L.url;i.alt='';i.className='sicon';i.onerror=()=>i.remove();kids.push(i)}
+ const n=document.createElement('span');n.className='sname';n.textContent=series?label(series):'シリーズ';
+ const a=document.createElement('span');a.className='sarrow';a.textContent='▾';
+ b.replaceChildren(...kids,n,a);
+ b.disabled=!all.length;
+}
 function draw(){
  const w=$('wheel'), box=w.parentElement;
   const pad=getComputedStyle(box);
@@ -895,9 +933,10 @@ function draw(){
  mark();info();
 }
 // 局（null は停止）を選んだ時の動作
+const closeWheel=()=>{hover=null;document.body.classList.remove('show-wheel');info()};
 function choose(s){
  if(!s){save(true);stop()}
- else if(playing&&s.key===playing.key){hover=null;document.body.classList.remove('show-wheel');info()}
+ else if(playing&&s.key===playing.key)closeWheel();
  else tune(s);
 }
 function mark(){
@@ -1031,7 +1070,7 @@ function save(stopped=false){
 function restore(){
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
  const s=v&&all.find(x=>x.key===v.key);if(!s)return;
- series=s.series;$('sel').value=series;last=s;
+ series=s.series;updateSel();last=s;
  if(v.stopped){draw();controls();return}
  // モバイル版も保存した曲・再生位置を復元する。
  // iOSは起動直後の自動再生を拒否する場合があるため、その場合は再生ボタンで再開する。
@@ -1190,6 +1229,13 @@ function boot() {
 }
 
     /* ---- 起動アニメーション設定の反映と保存 ---- */
+    const specOpt = $('specopt');
+    specOpt.checked = spectrumOn;
+    specOpt.onchange = () => {
+        spectrumOn = specOpt.checked;
+        try { localStorage.setItem('my-radio-spectrum', spectrumOn ? 'on' : 'off'); } catch {}
+        applySpectrumSetting();
+    };
     const bootOpt = $('bootopt');
     bootOpt.checked = localStorage.getItem('my-radio-boot') !== 'off';
     bootOpt.onchange = () => {
@@ -1221,7 +1267,8 @@ $('listbtn').onclick=()=>{
   const b=document.createElement('button'),a=document.createElement('small'),tx=document.createElement('span');
   a.textContent=e.artist;tx.className='ttext';tx.append(e.title,a);
   const L=e.logo&&logos[logoKey(e.logo)];               // CSVのE列。未指定・見つからない時は何も出さない
-  if(L){const img=new Image();img.src=L.url;img.alt='';img.className='tlogo';img.onerror=()=>img.remove();b.append(img)}
+  if(L){const img=new Image();img.src=L.url;img.alt='';img.className='tlogo';img.onerror=()=>img.replaceWith(phSpan());b.append(img)}
+  else b.append(phSpan());                               // ロゴが無くても同じ幅の空白を置く
   b.append(tx);
   b.onclick = () => {
   $('listdlg').close();
@@ -1250,8 +1297,8 @@ function step(d){
  tune(l[i<0?0:(i+d+l.length)%l.length]);
 }
 function turn(d){
- const l=[...$('sel').options].map(o=>o.value);if(!l.length)return;
- series=l[(l.indexOf(series)+d+l.length)%l.length];$('sel').value=series;draw();
+ const l=seriesList();if(!l.length)return;
+ series=l[(l.indexOf(series)+d+l.length)%l.length];updateSel();draw();
 }
 if('mediaSession' in navigator){
  const h=(k,f)=>navigator.mediaSession.setActionHandler(k,f);
@@ -1259,7 +1306,23 @@ if('mediaSession' in navigator){
  h('previoustrack',()=>step(-1));h('nexttrack',()=>step(1));
 }
 if(navigator.audioSession)navigator.audioSession.type='playback';
-$('sel').onchange=e=>{series=e.target.value;draw();e.target.blur()};
+const phSpan=()=>{const p=document.createElement('span');p.className='tlogo ph';return p};
+$('sel').onclick=()=>{
+ const rows=seriesList().map(se=>{
+  const b=document.createElement('button'), t=document.createElement('span'), L=seriesLogo(se);
+  t.className='ttext';t.textContent=label(se);
+  if(L){const img=new Image();img.src=L.url;img.alt='';img.className='tlogo';img.onerror=()=>img.replaceWith(phSpan());b.append(img)}
+  else b.append(phSpan());
+  b.append(t);
+  b.classList.toggle('cur',se===series);
+  b.onclick=()=>{$('serdlg').close();series=se;updateSel();draw()};
+  return b;
+ });
+ $('serlist').replaceChildren(...rows);
+ $('serdlg').showModal();
+ const c=$('serlist').querySelector('.cur');if(c)$('serlist').scrollTop=c.offsetTop-($('serlist').clientHeight-c.offsetHeight)/2;
+};
+$('serclose').onclick=()=>$('serdlg').close();
 const savedVolume=localStorage.getItem('my-radio-volume');
 au.volume=savedVolume===null?0.8:Math.max(0,Math.min(1,Number(savedVolume)));
 $('volume').value=au.volume;
@@ -1270,16 +1333,15 @@ $('volume').oninput=e=>{
  $('volvalue').textContent=Math.round(au.volume*100)+'%';
  localStorage.setItem('my-radio-volume',String(au.volume));
 };
-$('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 28.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+ $('ver').textContent='ver. 29.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
   +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
 addEventListener('keydown',e=>{
- if($('dlg').open||$('listdlg').open||$('deldlg').open||$('sleepdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
+ if($('dlg').open||$('listdlg').open||$('deldlg').open||$('sleepdlg').open||$('serdlg').open||['SELECT','INPUT'].includes(e.target.tagName))return;
  if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();toggle();return}
  if((e.key==='q'||e.key==='Q')&&playing){
   e.preventDefault();document.body.classList.add('show-wheel');return;
@@ -1352,15 +1414,23 @@ main_.addEventListener('touchend',e=>{
  if(e.cancelable)e.preventDefault();              // 後から click が重複して発生しないように
  // 長押ししただけで指を動かしていない場合は、選ばない
  const b=finger.moved||!holdTriggered?stationAt(t.clientX,t.clientY):null;
+ const tap=!finger.moved&&!holdTriggered;
  dropFinger();
  if(b)choose(stationOf(b.dataset.key));
+ else if(tap&&playing)closeWheel();               // アイコン以外をタップ：今の局を押した時と同じ
 },{passive:false});
 main_.addEventListener('touchcancel',dropFinger);
+// マウス：アイコン以外をクリックしても戻る（タッチは上で処理済み）
+main_.addEventListener('click',e=>{
+ if(e.target.closest('.st')||!playing||!document.body.classList.contains('show-wheel'))return;
+ closeWheel();
+});
 
 // 回転直後はサイズが確定していないことがあるので、表示領域の変化を監視して描き直す
 new ResizeObserver(()=>draw()).observe(document.querySelector('main'));
 addEventListener('orientationchange',()=>setTimeout(()=>{scrollTo(0,0);draw()},300));
 ['contextmenu','dragstart','selectstart'].forEach(n=>document.addEventListener(n,e=>{if(e.target.tagName!=='INPUT')e.preventDefault()}));
+applySpectrumSetting();
 (async()=>{
  const open=indexedDB.open('my-radio-2',2);
  open.onupgradeneeded=()=>{const d=open.result;
