@@ -100,7 +100,9 @@ footer{display:flex;gap:10px;justify-content:center;padding:8px 10px calc(10px +
 footer button{min-width:92px;padding:12px}
 button:disabled{opacity:.4;cursor:default}
 #tracks{max-height:60vh;overflow:auto;margin-top:6px}
-dialog #tracks button{text-align:left}
+dialog #tracks button{text-align:left;display:flex;align-items:center;gap:10px}
+#tracks .tlogo{width:28px;height:28px;flex:none;object-fit:contain;border-radius:5px;background:#0006}
+#tracks .ttext{min-width:0;flex:1}
 #tracks button small{display:block;color:#fffa}
 dialog #tracks button.cur{border-color:#fff;background:#fff3}
 html{overflow:hidden;-webkit-text-size-adjust:100%;text-size-adjust:100%;touch-action:manipulation}
@@ -1199,7 +1201,7 @@ function boot() {
 
 /* ---- 曲一覧 ---- */
 const entriesOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
- {i,start:m.start,title:m.title||t.file.replace(/\.[^.]+$/,''),artist:m.artist||''})));
+ {i,start:m.start,title:m.title||t.file.replace(/\.[^.]+$/,''),artist:m.artist||'',logo:m.logo||''})));
 let listed=[];
 function scrollToCurrent(){
  const box=$('tracks'), cur=box.querySelector('.cur');
@@ -1216,8 +1218,11 @@ $('listbtn').onclick=()=>{
  listed=entriesOf(s);
  $('listtitle').textContent=label(s.name)+' の曲一覧';
  $('tracks').replaceChildren(...listed.map(e=>{
-  const b=document.createElement('button'),a=document.createElement('small');
-  a.textContent=e.artist;b.append(e.title,a);
+  const b=document.createElement('button'),a=document.createElement('small'),tx=document.createElement('span');
+  a.textContent=e.artist;tx.className='ttext';tx.append(e.title,a);
+  const L=e.logo&&logos[logoKey(e.logo)];               // CSVのE列。未指定・見つからない時は何も出さない
+  if(L){const img=new Image();img.src=L.url;img.alt='';img.className='tlogo';img.onerror=()=>img.remove();b.append(img)}
+  b.append(tx);
   b.onclick = () => {
   $('listdlg').close();
   if (playing === s && track === e.i && au.readyState) {
@@ -1269,7 +1274,7 @@ $('sprev').onclick=()=>turn(-1);$('snext').onclick=()=>turn(1);
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 27.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+ $('ver').textContent='ver. 28.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
   +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
