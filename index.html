@@ -222,6 +222,7 @@ body input{-webkit-user-select:text;user-select:text}
   局名/
     曲.mp3（1つでも複数でも可）
     info.csv
+    random.txt（任意。あるとランダム再生）
     icons/（任意）
   logo/（共通ロゴ。企業名.png）</pre>
  <label class="btn">フォルダを読み込む（PC）<input id="dir" type="file" webkitdirectory multiple hidden></label>
@@ -229,6 +230,7 @@ body input{-webkit-user-select:text;user-select:text}
  <button id="delopen">局を削除</button>
  <label id="bootrow"><input id="bootopt" type="checkbox">起動アニメーション</label>
  <label id="specrow"><input id="specopt" type="checkbox">スペクトラム表示（オフで解析も停止）</label>
+ <label id="leadrow" hidden>曲の頭出し <select id="leadopt"></select></label>
  <p id="msg"></p>
  <p id="ver" style="margin-top:10px;font-size:12px;color:#fff9"></p>
  <button id="close">閉じる</button>
@@ -677,7 +679,7 @@ au.addEventListener('playing',animateSpectrum);
 au.addEventListener('pause',stopSpectrum);
 const sorter=new Intl.Collator('ja',{numeric:true}).compare;
 const label=s=>s.replace(/^\d+_/,'');
-const AUDIO=/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i, IMAGE=/\.(png|jpe?g|webp|gif|svg)$/i, CSV=/\.csv$/i;
+const AUDIO=/\.(mp3|m4a|aac|wav|ogg|opus|flac)$/i, IMAGE=/\.(png|jpe?g|webp|gif|svg)$/i, CSV=/\.csv$/i, RANDOM=/^random\.txt$/i;
 const MIME={mp3:'audio/mpeg',m4a:'audio/mp4',aac:'audio/aac',wav:'audio/wav',ogg:'audio/ogg',opus:'audio/ogg',
  flac:'audio/flac',png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp',gif:'image/gif',svg:'image/svg+xml'};
 let db, all=[], series='', last=null, playing=null, track=0, url, hover=null;
@@ -750,7 +752,7 @@ async function importEntries(entries){
   const inIcons=p.length>1&&p[p.length-2].toLowerCase()==='icons';
   if(inIcons)p.splice(-2,1);                       // icons は局名フォルダの一部として扱う
   if(p.length<3||(inIcons&&!IMAGE.test(file)))continue;
-  if(!(AUDIO.test(file)||IMAGE.test(file)||CSV.test(file)))continue;
+  if(!(AUDIO.test(file)||IMAGE.test(file)||CSV.test(file)||RANDOM.test(file)))continue;
   const [se,name]=p.slice(-3,-1), key=se+'/'+name;
   if(!groups.has(key))groups.set(key,{key,series:se,name,files:[]});
   groups.get(key).files.push({file,get:e.get,inIcons});
@@ -805,7 +807,7 @@ async function importEntries(entries){
    if(!starts.has(t)){warns.push(g.key+'/'+f.file+'：この開始時間の行がCSVにありません');continue}
    if(!cms[t])cms[t]=await typed(f);
   }
-  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks,v:2};
+  const record={key:g.key,series:g.series,name:g.name,icon:img?await typed(img):null,cms,tracks,random:g.files.some(f=>RANDOM.test(f.file)),v:2};
   if(!count)stop();
   await tx('readwrite',s=>{s.put(record)});
   count++;
@@ -945,7 +947,7 @@ function mark(){
 function nowTrack(){
  const t=playing.tracks[track];
  let m=t.marks[0];
- for(const x of t.marks)if(x.start<=position()+TOL)m=x;
+ for(const x of t.marks)if(x.start<=titlePos()+TOL)m=x;
  const ms=Math.round((m?m.start:0)*1000), L=m&&m.logo&&logos[logoKey(m.logo)];
  // 優先順位: CSVのロゴ列 → 時間名の画像 → 局のアイコン
  return {title:m&&m.title||'曲情報なし',artist:m&&m.artist||'',
@@ -979,7 +981,7 @@ function info(){
  $('sep').hidden=!(playing&&t.artist);
  const artistLine=$('playerArtist').firstElementChild;
  if(artistLine.textContent!==(playing?t.artist:''))artistLine.textContent=playing?t.artist:'';
- $('playerHint').textContent=playing?'再生中':'';
+ $('playerHint').textContent=playing?'再生中'+(playing.random?'（ランダム）':''):'';
  if(playing&&'mediaSession' in navigator){
   const now=nowTrack(), k=playing.key+now.title+now.artist+now.image;
   if(k!==meta){meta=k;navigator.mediaSession.metadata=new MediaMetadata({title:now.title,artist:now.artist,
@@ -1016,12 +1018,23 @@ let jumpTimer=0, jumpPoll=0, jumping=null, sentAt=0;
 // PRE: 移動先より手前から再生し、デコード／出力の立ち上がりを確保する。
 // AFTER: 0にして、曲の開始位置より後で消音解除されないようにする。
 const PRE=.06, AFTER=0;
+/* ---- モバイル版の頭出し ----
+   iPhoneは消音を解除してから音が出るまで少し遅れ、曲の頭が欠けるため、
+   曲一覧で選んだ時は指定の秒数だけ手前から鳴らす（⚙で調整） */
+const LEAD='my-radio-lead';
+let lead=(()=>{try{const v=localStorage.getItem(LEAD);return v===null?.5:Number(v)||0}catch{return .5}})();
+let cued=null;                            // 手前から鳴らしている間も、選んだ曲の名前を表示する
+function cueOf(e){
+ const t=mobile?Math.max(0,e.start-lead):e.start;
+ cued={i:e.i,from:t,to:e.start};
+ return t;
+}
 function jumpTo(t){
  clearSeekState();
  setMute(true);
  const target=Math.max(0,t-PRE);
  watchJump(t);
- au.pause();
+ if(!mobile)au.pause();                    // モバイルは出力を止めずに移動する（再開の遅れを防ぐ）
  try{au.currentTime=target}catch(e){seekDone();return}
  au.play().catch(()=>{seekDone()});
 }
@@ -1084,8 +1097,70 @@ addEventListener('pagehide',()=>save());
 document.addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 au.addEventListener('pause',()=>save());
 
+/* ---- ランダム再生（局フォルダに random.txt がある局） ----
+   一度流した曲は、全曲が流れるまで選ばない。
+   2周目以降は「長く流れていない方の半分」から選ぶ */
+const HIST='my-radio-hist';               // 局ごとの再生履歴（古い順）
+let part=null, partTimer=0;               // part: 再生中の曲の範囲
+const partsOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
+ {i,start:m.start,id:m.title?m.title+'\n'+(m.artist||''):t.file+'@'+m.start})));   // 曲名とアーティストが同じ行は同じ曲
+const histories=()=>{try{return JSON.parse(localStorage.getItem(HIST))||{}}catch{return {}}};
+const memory={};                          // 保存できない環境でも履歴が残るように
+const historyOf=s=>memory[s.key]||histories()[s.key]||[];
+function remember(s,id){
+ memory[s.key]=[...historyOf(s).filter(x=>x!==id),id];
+ try{localStorage.setItem(HIST,JSON.stringify({...histories(),[s.key]:memory[s.key]}))}catch{}
+}
+const any=a=>a[Math.floor(Math.random()*a.length)];
+function pickPart(s){
+ const parts=partsOf(s), ids=[...new Set(parts.map(p=>p.id))];
+ const played=historyOf(s).filter(x=>ids.includes(x));
+ const fresh=ids.filter(x=>!played.includes(x));
+ const id=any(fresh.length?fresh:played.slice(0,Math.ceil(ids.length/2)));
+ return any(parts.filter(p=>p.id===id));
+}
+// 再生位置 pos を含む曲の範囲を記録する
+function setPart(i,pos){
+ clearTimeout(partTimer);
+ if(!playing.random){part=null;return}
+ const list=partsOf(playing).filter(p=>p.i===i);
+ let p=list[0];
+ for(const x of list)if(x.start<=pos+TOL)p=x;
+ const next=list.find(x=>x.start>p.start+TOL);
+ part={start:p===list[0]?0:p.start, mark:p.start, end:next?next.start:Infinity};
+ remember(playing,p.id);
+}
+// 曲名表示用の位置（曲の終わり際に次の行の曲名が出ないようにする）
+function titlePos(){
+ let p=position();
+ if(cued&&cued.i===track&&p>=cued.from-.3&&p<cued.to)p=cued.to;
+ return part?Math.min(Math.max(p,part.mark),part.end-TOL-.01):p;
+}
+function playRandom(){
+ const p=pickPart(playing);
+ if(p.i!==track||au.ended||!au.readyState){start(p.i,p.start);return}
+ const follows=!!part&&Math.abs(p.start-part.end)<TOL;   // 次の行が選ばれたら移動しない
+ setPart(p.i,p.start);
+ if(!follows){
+  clearSeekState();setMute(true);watchJump(p.start);
+  try{au.currentTime=Math.max(0,p.start-PRE)}catch{seekDone()}
+ }
+ info();markTrack();save();
+}
+function checkPart(){
+ clearTimeout(partTimer);
+ if(!part||!playing||au.paused||au.seeking||pending!==null||jumping)return;
+ const t=au.currentTime;
+ // ロック画面などで大きく移動された時は、移動先の曲に合わせる
+ if(t<part.start-2||t>part.end+2){setPart(track,t);info();markTrack();return}
+ const left=part.end-t;
+ if(left<=.05)playRandom();
+ else if(left<.5)partTimer=setTimeout(checkPart,left*1000);
+}
+au.addEventListener('timeupdate',checkPart);
+
 /* ---- 再生（時計に合わせた位置から流れる） ---- */
-function start(i,pos){
+function start(i,pos,at=pos){             // at: 曲の範囲を決める位置
  setupSpectrum();
  if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});
  // 前の曲の再生・シーク監視を先に止め、古い音源の処理が新しい曲へ残らないようにする。
@@ -1093,6 +1168,7 @@ function start(i,pos){
  clearSeekState();
  setMute(true);
  track=i;
+ setPart(i,at);
  const oldUrl=url;
  url=URL.createObjectURL(playing.tracks[i].blob);
  au.src=url;
@@ -1115,6 +1191,7 @@ function tune(s){
  // 聞いたことがある局は続きから。初めての局は時計に合わせた位置から
  const v=positions()[s.key], saved=v?s.tracks.findIndex(t=>t.file===v.file):-1;
  if(saved>=0){start(saved,Number(v.time)||0);mark();controls();return}
+ if(s.random){const p=pickPart(s);start(p.i,p.start);mark();controls();return}
  const total=s.tracks.reduce((a,t)=>a+t.dur,0);
  let seed=0;for(const c of s.key)seed=(seed*31+c.codePointAt(0))%100000;
  let pos=(Date.now()/1000+seed)%total,i=0;
@@ -1122,12 +1199,12 @@ function tune(s){
  start(i,pos);mark();controls();
 }
 function stop(){
- playing=null;hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
+ playing=null;part=null;clearTimeout(partTimer);hover=null;document.body.classList.remove('show-wheel');meta='';seekDone();au.pause();au.removeAttribute('src');au.load();
  $('bg').style.filter='blur(40px) brightness(.4)';
  if('mediaSession' in navigator)navigator.mediaSession.metadata=null;
  mark();info();controls();
 }
-au.onended=()=>{if(playing)start((track+1)%playing.tracks.length,0)};
+au.onended=()=>{if(!playing)return;if(playing.random)playRandom();else start((track+1)%playing.tracks.length,0)};
 au.ontimeupdate=()=>{if(playing){info();markTrack();if(Date.now()-savedAt>2000)save()}};
 
 /* ---- 再生・停止 ---- */
@@ -1137,7 +1214,7 @@ function controls(){
  $('play').disabled=!(playing||last);
  $('stopbtn').disabled=!playing;
  $('listbtn').disabled=!(playing||last);
- $('playerHint').textContent=playing?(on?'再生中':'一時停止中'):'';
+ $('playerHint').textContent=playing?(on?'再生中':'一時停止中')+(playing.random?'（ランダム）':''):'';
  if('mediaSession' in navigator)navigator.mediaSession.playbackState=playing?(on?'playing':'paused'):'none';
 }
 const resume=()=>{setupSpectrum();if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
@@ -1256,7 +1333,7 @@ function scrollToCurrent(){
 function markTrack(){
  if(!$('listdlg').open||!playing)return;
  let cur=-1;
- listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=position()+TOL))cur=n});
+ listed.forEach((e,n)=>{if(e.i===track&&(cur<0||e.start<=titlePos()+TOL))cur=n});
  [...$('tracks').children].forEach((b,n)=>b.classList.toggle('cur',n===cur));
 }
 $('listbtn').onclick=()=>{
@@ -1274,12 +1351,13 @@ $('listbtn').onclick=()=>{
   $('listdlg').close();
   if (playing === s && track === e.i && au.readyState) {
     // すでに読み込み済みなら、そのまま直接移動する
-    jumpTo(e.start);
+    setPart(e.i, e.start);
+    jumpTo(cueOf(e));
     info();
   } else {
     playing = last = s;
     hover = null;
-    start(e.i, e.start);
+    start(e.i, cueOf(e), e.start);
     mark();
     controls();
   }
@@ -1327,6 +1405,10 @@ const savedVolume=localStorage.getItem('my-radio-volume');
 au.volume=savedVolume===null?0.8:Math.max(0,Math.min(1,Number(savedVolume)));
 $('volume').value=au.volume;
 if(mobile){$('volbox').hidden=true;au.volume=1}
+$('leadrow').hidden=!mobile;
+$('leadopt').replaceChildren(...Array.from({length:16},(_,n)=>new Option(n?(n/10).toFixed(1)+'秒手前から':'調整なし',n/10)));
+$('leadopt').value=String(Math.round(lead*10)/10);
+$('leadopt').onchange=e=>{lead=Number(e.target.value);try{localStorage.setItem(LEAD,e.target.value)}catch{}};
 $('volvalue').textContent=Math.round(au.volume*100)+'%';
 $('volume').oninput=e=>{
  au.volume=Number(e.target.value);
@@ -1336,7 +1418,7 @@ $('volume').oninput=e=>{
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 29.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+ $('ver').textContent='ver. 31.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
   +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
