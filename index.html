@@ -199,6 +199,37 @@ dialog #results button{text-align:left}
  #seekrow{margin-top:0}
  #seek{height:22px}
 }
+/* 再生画面：高さに合わせて縮める（入りきらない時は全体を縮小） */
+#player{flex:none;gap:clamp(4px,1.5vh,14px);padding:4px 18px}
+#art{display:flex;flex-direction:column;align-items:center;gap:inherit}
+#stationIcon{width:min(28vw,190px,21vh);height:min(28vw,190px,21vh);min-width:72px;min-height:72px}
+#playerHint{margin-top:0}
+#seekrow{margin-top:0}
+/* 再生操作ボタン */
+#ctrl{display:flex;align-items:center;justify-content:space-between;width:min(88vw,380px);max-width:100%;text-shadow:none}
+#ctrl button{display:flex;align-items:center;justify-content:center;flex:none;width:40px;height:44px;padding:0;
+ background:none;border:0;border-radius:50%;color:#fffd;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+#ctrl svg{width:28px;height:28px;filter:drop-shadow(0 1px 4px #000a)}
+#prevsong svg,#nextsong svg{width:24px!important;height:24px!important}
+#ctrl #ctrlplay{width:56px;height:56px;background:#fff;color:#000}
+#ctrlplay svg{filter:none!important;width:24px!important;height:24px!important}
+#ctrlplay .i-pause,#ctrlplay.on .i-play{display:none}
+#ctrlplay.on .i-pause{display:block}
+#ctrl button:active{transform:scale(.9)}
+@media (hover:hover){#ctrl button:hover{color:#fff;transform:scale(1.08)}}
+/* 再生画面では下の再生ボタンを隠す（停止中・局の選択画面では表示） */
+body.playing:not(.show-wheel) #play{display:none}
+/* 横向き：アイコンとスペクトラムを横に並べる */
+@media (orientation:landscape) and (max-height:500px){
+ #player{gap:3px;padding:0 4px}
+ #art{flex-direction:row;justify-content:center;gap:10px;width:100%}
+ #stationIcon{width:72px;height:72px;border-radius:14px}
+ #spectrumPanel{width:min(55%,300px);margin:0}
+ #playerName{font-size:20px}
+ .marquee-inner{font-size:16px}
+ #ctrl #ctrlplay{width:44px;height:44px}
+ #ctrl button{height:40px}
+}
 </style>
 </head>
 <body>
@@ -216,11 +247,13 @@ dialog #results button{text-align:left}
   <div id="name"></div><div id="series"></div><div id="song"></div><div id="artist"></div>
  </div></div>
  <section id="player" aria-live="polite">
+  <div id="art">
   <img id="stationIcon" alt="局アイコン" draggable="false">
   <div id="spectrumPanel" aria-label="音楽スペクトラムアナライザー">
    <div class="spectrumTop"><span>FREQUENCY ANALYZER</span><span class="spectrumStereo">STEREO</span></div>
    <canvas id="spectrum" width="640" height="120"></canvas>
    <div class="spectrumScale"><span>LOW</span><span>MID</span><span>HIGH</span></div>
+  </div>
   </div>
   <div id="playerName"></div>
   <div id="playerSeries"></div>
@@ -234,6 +267,15 @@ dialog #results button{text-align:left}
    <span id="seeknow">00:00</span>
    <input id="seek" type="range" min="0" max="1" step="0.1" value="0" aria-label="再生位置">
    <span id="seekend">00:00</span>
+  </div>
+  <div id="ctrl">
+   <button id="prevsong" aria-label="前の曲"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M5 4h2.5v7L19 4v16L7.500 13v7H5z"/></svg></button>
+   <button id="back10" aria-label="10秒戻る"><svg viewBox="0 0 24 24" aria-hidden="true" ><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g transform="matrix(-1 0 0 1 24 0)"><path d="M19.800 8.500A9 9 0 1 1 12 4M9.500 1.500L12 4 9.500 6.500"/></g></g><text x="12" y="16.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="currentColor">10</text></svg></button>
+   <button id="back5" aria-label="5秒戻る"><svg viewBox="0 0 24 24" aria-hidden="true" ><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><g transform="matrix(-1 0 0 1 24 0)"><path d="M19.800 8.500A9 9 0 1 1 12 4M9.500 1.500L12 4 9.500 6.500"/></g></g><text x="12" y="16.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="currentColor">5</text></svg></button>
+   <button id="ctrlplay" aria-label="再生・一時停止"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" class="i-play"><path d="M7 4l13 8-13 8z"/></svg><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor" class="i-pause"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg></button>
+   <button id="fwd5" aria-label="5秒進む"><svg viewBox="0 0 24 24" aria-hidden="true" ><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.800 8.500A9 9 0 1 1 12 4M9.500 1.500L12 4 9.500 6.500"/></g><text x="12" y="16.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="currentColor">5</text></svg></button>
+   <button id="fwd10" aria-label="10秒進む"><svg viewBox="0 0 24 24" aria-hidden="true" ><g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19.800 8.500A9 9 0 1 1 12 4M9.500 1.500L12 4 9.500 6.500"/></g><text x="12" y="16.3" text-anchor="middle" font-size="8.5" font-weight="700" fill="currentColor">10</text></svg></button>
+   <button id="nextsong" aria-label="次の曲"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="M19 4h-2.500v7L5 4v16l11.500-7v7H19z"/></svg></button>
   </div>
  </section>
 </main>
@@ -280,7 +322,7 @@ dialog #results button{text-align:left}
  <button id="delcancel">キャンセル</button>
 </dialog>
 <dialog id="sleepdlg">
- <b>スリープタイマー</b>
+ <b tabindex="-1" autofocus>スリープタイマー</b>
  <div class="timerow" id="timerow"></div>
  <p id="sleepinfo" style="margin-top:10px;font-size:14px;color:#ffd27a"></p>
  <button id="sleepset">開始</button>
@@ -1145,6 +1187,7 @@ au.addEventListener('pause',()=>save());
    一度流した曲は、全曲が流れるまで選ばない。
    2周目以降は「長く流れていない方の半分」から選ぶ */
 const HIST='my-radio-hist';               // 局ごとの再生履歴（古い順）
+const trail=[];
 let part=null, partTimer=0;               // part: 再生中の曲の範囲
 const partsOf=s=>s.tracks.flatMap((t,i)=>(t.marks.length?t.marks:[{start:0}]).map(m=>(
  {i,start:m.start,id:m.title?m.title+'\n'+(m.artist||''):t.file+'@'+m.start})));   // 曲名とアーティストが同じ行は同じ曲
@@ -1173,6 +1216,9 @@ function setPart(i,pos){
  const next=list.find(x=>x.start>p.start+TOL);
  part={start:p===list[0]?0:p.start, mark:p.start, end:next?next.start:Infinity};
  remember(playing,p.id);
+ const t=trail[trail.length-1];
+ if(!t||t.key!==playing.key||t.i!==i||t.start!==p.start)trail.push({key:playing.key,i,start:p.start});
+ if(trail.length>100)trail.shift();
 }
 // 曲名表示用の位置（曲の終わり際に次の行の曲名が出ないようにする）
 function titlePos(){
@@ -1257,6 +1303,7 @@ function controls(){
  const on=!!playing&&!au.paused;
  $('play').textContent=on?'⏸ 一時停止':'▶ 再生';
  $('play').disabled=!(playing||last);
+ $('ctrlplay').classList.toggle('on',on);
  $('stopbtn').disabled=!playing;
  $('listbtn').disabled=!(playing||last);
  $('playerHint').textContent=playing?(on?'再生中':'一時停止中')+(playing.random?'（ランダム）':''):'';
@@ -1264,6 +1311,7 @@ function controls(){
 }
 const resume=()=>{setupSpectrum();if(audioContext&&audioContext.state==='suspended')audioContext.resume().catch(()=>{});if(playing){au.play().catch(()=>{})}else if(last)tune(last)};
 const toggle=()=>playing&&!au.paused?au.pause():resume();
+$('ctrlplay').onclick=toggle;
 au.onplay=au.onpause=controls;
 $('play').onclick=toggle;$('stopbtn').onclick=()=>{save(true);stop()};
 
@@ -1445,7 +1493,7 @@ $('query').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)$('query').blur()}; 
 $('searchclose').onclick=()=>$('searchdlg').close();
 
 /* ---- ダイアログの外を押したら閉じる ---- */
-for(const d of [$('dlg'),$('serdlg'),$('searchdlg')]){
+for(const d of [$('dlg'),$('serdlg'),$('searchdlg'),$('listdlg'),$('sleepdlg')]){
  let outside=false;                       // 中から外へなぞった時は閉じない
  const out=e=>{const r=d.getBoundingClientRect();return e.target===d&&(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom)};
  d.addEventListener('pointerdown',e=>outside=out(e));
@@ -1472,15 +1520,61 @@ function updateSeek(){
  $('seeknow').textContent=mmss(now);$('seekend').textContent=mmss(len);
 }
 $('seek').oninput=()=>{dragging=true;$('seeknow').textContent=mmss(+$('seek').value)};
-$('seek').onchange=()=>{
- dragging=false;
- if(!playing||!section||!au.readyState){updateSeek();return}
- const v=+$('seek').value;
+// 曲の開始から v 秒の位置へ移動する
+function seekInSection(section,v){
  cued=null;
  if(v<.5&&!au.paused){setPart(track,section.start);jumpTo(cueOf({i:track,start:section.start}))}   // 先頭へ戻す時は頭出し調整
  else{seekDone();au.currentTime=Math.min(section.start+v,section.end-.2);setPart(track,au.currentTime)}
  info();save();
+}
+$('seek').onchange=()=>{
+ dragging=false;
+ if(!playing||!section||!au.readyState){updateSeek();return}
+ seekInSection(section,+$('seek').value);
 };
+
+/* ---- 前の曲・次の曲・秒送り ---- */
+const songIndex=list=>{
+ let n=list.findIndex(e=>e.i===track);
+ list.forEach((e,k)=>{if(e.i===track&&e.start<=titlePos()+TOL)n=k});
+ return n;
+};
+function nextSong(){
+ if(!playing)return;
+ if(playing.random){playEntry(playing,pickPart(playing));return}
+ const list=entriesOf(playing);
+ playEntry(playing,list[(songIndex(list)+1)%list.length]);
+}
+// 曲の頭から3秒を過ぎていたら頭出し、それより前なら一つ前の曲へ
+function prevSong(){
+ if(!playing)return;
+ const sec=currentSection(), restart=()=>playEntry(playing,{i:track,start:sec.start});
+ if(position()-sec.start>3){restart();return}
+ if(playing.random){                        // ランダム再生では、直前に流れた曲へ戻る
+  const e=trail[trail.length-2];
+  if(e&&e.key===playing.key){trail.pop();playEntry(playing,e)}else restart();
+  return;
+ }
+ const list=entriesOf(playing);
+ playEntry(playing,list[(songIndex(list)-1+list.length)%list.length]);
+}
+function skipBy(d){
+ if(!playing||!au.readyState)return;
+ const sec=currentSection(), t=Math.max(position(),sec.start)+d;
+ if(t>=sec.end-.2){nextSong();return}       // 曲の終わりを越えたら次の曲へ
+ seekInSection(sec,Math.max(0,t-sec.start));
+}
+$('prevsong').onclick=prevSong;$('nextsong').onclick=nextSong;
+for(const [id,d] of [['back10',-10],['back5',-5],['fwd5',5],['fwd10',10]])$(id).onclick=()=>skipBy(d);
+
+/* ---- 再生画面が入りきらない機種では全体を縮小する ---- */
+function fitPlayer(){
+ const p=$('player'), box=p.parentElement, css=getComputedStyle(box);
+ const room=box.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom), h=p.offsetHeight;
+ p.style.transform=h>room&&room>0?`scale(${room/h})`:'';
+}
+const fitter=new ResizeObserver(fitPlayer);
+fitter.observe($('player'));fitter.observe(document.querySelector('main'));
 ['pointerup','pointercancel','touchend'].forEach(n=>$('seek').addEventListener(n,()=>setTimeout(()=>{dragging=false;$('seek').blur()},0)));
 ['seeked','loadedmetadata'].forEach(n=>au.addEventListener(n,()=>{if(playing)info()}));
 
@@ -1533,7 +1627,7 @@ $('volume').oninput=e=>{
 const hms=t=>new Date(t*1000).toISOString().slice(11,19);
 $('menu').onclick=()=>{
  let v;try{v=JSON.parse(localStorage.getItem(SAVE))}catch{}
- $('ver').textContent='ver. 32.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
+ $('ver').textContent='ver. 33.0 ／ '+(mobile?'':'記憶した位置 '+(v?hms(v.time):'なし')+' ／ ')+'現在の位置 '+(playing?hms(au.currentTime):'なし')
   +(spectrumError?' ／ スペクトラム解析エラー: '+spectrumError:'');
  $('dlg').showModal();
 };$('close').onclick=()=>$('dlg').close();
@@ -1552,7 +1646,7 @@ addEventListener('keydown',e=>{
 let holdTimer=null, holdTriggered=false;
 const clearHold=()=>{if(holdTimer!==null){clearTimeout(holdTimer);holdTimer=null}};
 $('player').addEventListener('pointerdown',e=>{
- if(!playing||e.pointerType==='mouse'||e.target.closest('#seekrow'))return;
+ if(!playing||e.pointerType==='mouse'||e.target.closest('#seekrow,#ctrl'))return;
  holdTriggered=false;
  clearHold();
  holdTimer=setTimeout(()=>{
@@ -1591,7 +1685,7 @@ function dropFinger(){
 }
 const main_=document.querySelector('main');
 main_.addEventListener('touchstart',e=>{
- if(e.target.closest('#seekrow'))return;
+ if(e.target.closest('#seekrow,#ctrl'))return;
  if(wheelShown())holdTriggered=false;
  if(e.touches.length>1){dropFinger();return}
  const t=e.changedTouches[0];
